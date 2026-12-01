@@ -53,6 +53,7 @@ export interface ZReport {
   cash_out_card?: number
   buyback_out?: number
   credit_repayments_cash?: number
+  credit_repayments_card?: number
   credit_repayments_total?: number
   opening_float?: number
   closing_cash?: number

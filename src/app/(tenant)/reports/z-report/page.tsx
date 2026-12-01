@@ -151,6 +151,10 @@ function ZReportPageInner() {
     repair_other_sales:        useLive ? liveExpected.repair_other_sales : detailSession.repair_other_sales,
     repair_cash_deposits:      useLive ? liveExpected.repair_cash_deposits : detailSession.repair_cash_deposits,
     repair_card_deposits:      useLive ? liveExpected.repair_card_deposits : detailSession.repair_card_deposits,
+    // Only the live RPC returns credit repayments — closed sessions don't
+    // persist them (register_sessions has no column for it yet).
+    credit_repayments_cash:    useLive ? (liveExpected.credit_repayments_cash ?? 0) : 0,
+    credit_repayments_card:    useLive ? (liveExpected.credit_repayments_card ?? 0) : 0,
     opening_float:             detailSession.opening_float,
     expected_cash:             useLive ? liveExpected.expected_cash : detailSession.expected_cash,
     closing_cash:              detailSession.closing_cash,
@@ -321,8 +325,8 @@ function ZReportPageInner() {
               { label: 'Total Refunds',  value: zReportData.total_refunds },
               // Product + Repair combined — the one figure to check against
               // the till count and the card machine's own report.
-              { label: 'Total Cash Sales', value: (zReportData.cash_sales ?? 0) + (zReportData.repair_cash_deposits ?? 0) },
-              { label: 'Total Card Sales', value: (zReportData.card_sales ?? 0) + (zReportData.repair_card_deposits ?? 0) },
+              { label: 'Total Cash', value: (zReportData.cash_sales ?? 0) + (zReportData.repair_cash_deposits ?? 0) + (zReportData.credit_repayments_cash ?? 0) },
+              { label: 'Total Card', value: (zReportData.card_sales ?? 0) + (zReportData.repair_card_deposits ?? 0) + (zReportData.credit_repayments_card ?? 0) },
               { label: 'Product Cash Sales', value: zReportData.cash_sales },
               { label: 'Product Card Sales', value: zReportData.card_sales },
               // Riseteck-only: always shows eBay/Deliveroo/Website as their
@@ -485,12 +489,12 @@ function ZReportPageInner() {
                 with it. See Part 11 of the plan. */}
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-xl border border-primary/30 bg-primary/5 p-4">
-                <p className="text-xs font-medium text-primary">Total Cash Sales</p>
-                <p className="mt-1 text-xl font-semibold text-primary">{formatCurrency((display.cash_sales ?? 0) + (display.repair_cash_deposits ?? 0))}</p>
+                <p className="text-xs font-medium text-primary">Total Cash</p>
+                <p className="mt-1 text-xl font-semibold text-primary">{formatCurrency((display.cash_sales ?? 0) + (display.repair_cash_deposits ?? 0) + (display.credit_repayments_cash ?? 0))}</p>
               </div>
               <div className="rounded-xl border border-outline-variant bg-surface-container-lowest p-4">
-                <p className="text-xs font-medium text-primary">Total Card Sales</p>
-                <p className="mt-1 text-xl font-semibold text-primary">{formatCurrency((display.card_sales ?? 0) + (display.repair_card_deposits ?? 0))}</p>
+                <p className="text-xs font-medium text-primary">Total Card</p>
+                <p className="mt-1 text-xl font-semibold text-primary">{formatCurrency((display.card_sales ?? 0) + (display.repair_card_deposits ?? 0) + (display.credit_repayments_card ?? 0))}</p>
               </div>
             </div>
 

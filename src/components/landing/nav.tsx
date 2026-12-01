@@ -40,7 +40,7 @@ export default function Nav() {
             <Link href="/features" className="hover:text-primary transition-colors">
               Features
             </Link>
-            <Link href="/#modules" className="hover:text-primary transition-colors">
+            <Link href="/features" className="hover:text-primary transition-colors">
               Modules
             </Link>
 
@@ -93,7 +93,7 @@ export default function Nav() {
             <Link href="/industries" className="hover:text-primary transition-colors">
               Industries
             </Link>
-            <Link href="/#pricing" className="hover:text-primary transition-colors">
+            <Link href="/pricing" className="hover:text-primary transition-colors">
               Pricing
             </Link>
             <Link href="/#testimonials" className="hover:text-primary transition-colors">
@@ -167,7 +167,7 @@ export default function Nav() {
                 Features
               </Link>
               <Link
-                href="/#modules"
+                href="/features"
                 className="rounded-lg px-4 py-3 text-base font-medium text-white/80 hover:bg-white/10 hover:text-white transition-colors"
                 onClick={() => setMobileNavOpen(false)}
               >
@@ -213,7 +213,7 @@ export default function Nav() {
                 Industries
               </Link>
               <Link
-                href="/#pricing"
+                href="/pricing"
                 className="rounded-lg px-4 py-3 text-base font-medium text-white/80 hover:bg-white/10 hover:text-white transition-colors"
                 onClick={() => setMobileNavOpen(false)}
               >

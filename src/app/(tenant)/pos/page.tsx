@@ -90,12 +90,13 @@ export default function PosPage() {
     other_sales_breakdown?: Record<string, number>
     cash_in: number; cash_out: number; buyback_out: number
     credit_repayments_cash: number; credit_repayments_total: number
+    credit_repayments_card?: number
     expected_cash: number; opening_float: number; expenses?: number
     // Card portion of total_refunds/repair_refunds (migration 201) — used to
     // derive a cash-only drawer figure below, since Expected Cash itself is
     // deliberately a combined cash+card number (migration 190) and can't be
     // reconciled against a physical cash count on its own.
-    card_refunds?: number; repair_cash_refunds?: number
+    card_refunds?: number; repair_cash_refunds?: number; repair_card_refunds?: number
     // Card-tendered portion of cash_in/cash_out (migration 202) — a cash
     // movement can be logged as paid via card/bank instead of physically
     // moving till cash, so this must be subtracted out for the same reason
@@ -324,8 +325,12 @@ export default function PosPage() {
     // editable — this is a starting point to check against the card
     // machine's own report, not a substitute for actually looking at it.
     if (sessionStats) {
+      // Includes card credit repayments — money paid off by card this shift
+      // is card takings too (it was missing, so the pre-fill came up short
+      // by exactly the repaid amount and showed a false discrepancy).
       const expectedNetCard = (sessionStats.card_sales ?? 0) + (sessionStats.repair_card_deposits ?? 0)
-        - (sessionStats.card_refunds ?? 0)
+        + (sessionStats.credit_repayments_card ?? 0)
+        - (sessionStats.card_refunds ?? 0) - (sessionStats.repair_card_refunds ?? 0)
       setClosingCardTotal(expectedNetCard.toFixed(2))
     }
     setCloseRegisterModal(true)
@@ -558,9 +563,11 @@ export default function PosPage() {
       {pos.session && sessionStats && (() => {
         const productSales = sessionStats.total_sales
         const repairSales = sessionStats.repair_sales
-        // "Credit Sales" = on-account (accounts-receivable) sales — money owed,
-        // not yet collected. Store credit / loyalty are prepaid tenders (the
-        // customer already paid in advance), so they're excluded here.
+        // "Credit Collected" = money taken against on-account balances this
+        // shift: deposits on new on-account sales PLUS repayments of older
+        // ones, cash and card together (register_session_expected folds
+        // credit_repayments_total into on_account_sales, migration 202).
+        // Store credit / loyalty are prepaid tenders, so they're excluded.
         const creditSales = sessionStats.on_account_sales
         // Net Sales is pure revenue recognized this session (product + repair,
         // less refunds) — deliberately EXCLUDING Cash In/Out, which are manual
@@ -603,8 +610,11 @@ export default function PosPage() {
                 // machine's own report. Computed the same way Expected Cash
                 // itself combines these two numbers, so it can never
                 // disagree with it. See Part 11 of the plan.
-                ['Cash Sales',     (sessionStats.cash_sales ?? 0) + (sessionStats.repair_cash_deposits ?? 0), 'text-teal-700', 'bg-teal-500'],
-                ['Card Sales',     (sessionStats.card_sales ?? 0) + (sessionStats.repair_card_deposits ?? 0), 'text-sky-700', 'bg-sky-500'],
+                // Every penny taken this shift by tender — product + repair
+                // sales PLUS credit repayments on older on-account sales, so
+                // money a customer pays off today is counted the day it's paid.
+                ['Total Cash',     (sessionStats.cash_sales ?? 0) + (sessionStats.repair_cash_deposits ?? 0) + (sessionStats.credit_repayments_cash ?? 0), 'text-teal-700', 'bg-teal-500'],
+                ['Total Card',     (sessionStats.card_sales ?? 0) + (sessionStats.repair_card_deposits ?? 0) + (sessionStats.credit_repayments_card ?? 0), 'text-sky-700', 'bg-sky-500'],
                 // Riseteck-only: always shows eBay/Deliveroo/Website as
                 // their own tiles (even at £0) when configured, instead of
                 // nothing at all (this bar never had an "Other" tile
@@ -612,9 +622,12 @@ export default function PosPage() {
                 ...customChannels.map(
                   (m) => [channelLabel(m), sessionStats.other_sales_breakdown?.[m] ?? 0, 'text-fuchsia-700', 'bg-fuchsia-500'] as [string, number, string, string]
                 ),
-                ['Credit Sales',   creditSales,                             'text-purple-700', 'bg-purple-500'],
+                ['Credit Collected', creditSales,                           'text-purple-700', 'bg-purple-500'],
                 ['Repair Sales',   repairSales,                             'text-indigo-700', 'bg-indigo-500'],
-                ['Credit Repaid',  sessionStats.credit_repayments_cash ?? 0, 'text-cyan-700',  'bg-cyan-500'],
+                ['Credit Repaid (Cash)', sessionStats.credit_repayments_cash ?? 0, 'text-cyan-700', 'bg-cyan-500'],
+                // Card leg of credit repayments — counted in the expected
+                // card total, so it must be visible to match the card machine.
+                ['Credit Repaid (Card)', sessionStats.credit_repayments_card ?? 0, 'text-sky-700', 'bg-sky-500'],
                 ['Refunds',        -(sessionStats.total_refunds + sessionStats.repair_refunds), 'text-red-700', 'bg-red-500'],
                 ['Cash In',        sessionStats.cash_in,                    'text-green-700',  'bg-green-500'],
                 ['Cash Out',       sessionStats.cash_out,                   'text-orange-700', 'bg-orange-500'],

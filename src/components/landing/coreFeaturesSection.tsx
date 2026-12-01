@@ -74,7 +74,7 @@ export default function CoreFeaturesSection() {
           </p>
 
           <Link
-            href="#pricing"
+            href="/pricing"
             className="mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-[linear-gradient(90deg,_#008080_0%,_#008080_37%,_#18E3CD_100%)] px-6 py-4 text-sm font-bold text-white transition-colors hover:bg-teal-700 sm:mt-8"
           >
             See pricing

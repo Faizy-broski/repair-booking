@@ -110,7 +110,10 @@ export const usePosStore = create<PosState>((set, get) => ({
       const cap = maxStock ?? Infinity
       if (cap <= 0) return
       const price = options?.unitPriceOverride ?? (variant?.selling_price ?? product.selling_price)
-      set({ cart: [...cart, { product, variant: variant ?? null, quantity: 1, unitPrice: price, discount: 0, maxStock, isDiscount }] })
+      // Pre-fill the IMEI/serial saved on the product (e.g. a used phone added to
+      // inventory with its IMEI) so it prints on the invoice without re-typing.
+      const savedImei = ((product as Product & { imei?: string | null }).imei ?? '').trim()
+      set({ cart: [...cart, { product, variant: variant ?? null, quantity: 1, unitPrice: price, discount: 0, maxStock, isDiscount, ...(savedImei ? { imei: savedImei } : {}) }] })
     }
   },
 

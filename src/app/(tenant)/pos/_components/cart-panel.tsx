@@ -112,6 +112,8 @@ export function CartPanel({ mobileView }: Props) {
   // Set after a sale is saved when the customer has a phone/email — keeps the
   // success overlay open so staff can WhatsApp/email the receipt.
   const [saleShare, setSaleShare]           = useState<{ saleId: string; name: string; phone: string | null; email: string | null } | null>(null)
+  // Cart lines where staff clicked "+ Add IMEI / S/N" (non-serialized products)
+  const [imeiOpen, setImeiOpen]             = useState<Set<string>>(new Set())
   const [splits, setSplits]                 = useState<Record<string, string>>({ cash: '', card: '' })
   const [cashTendered, setCashTendered]     = useState('')
   const [discountType, setDiscountType]     = useState<'fixed' | 'percent'>('fixed')
@@ -906,24 +908,43 @@ export function CartPanel({ mobileView }: Props) {
                       {(item.variant?.sku ?? item.product.sku) && (
                         <p className="text-outline text-xs truncate mb-1">#{item.variant?.sku ?? item.product.sku}</p>
                       )}
-                      {item.product.is_serialized && (
-                        <div className="mt-1 flex flex-col gap-1 pr-1">
-                          <input
-                            type="text"
-                            placeholder="IMEI / S/N (optional)"
-                            value={item.imei || ''}
-                            onChange={e => pos.setItemImei(item.product.id, item.variant?.id ?? null, e.target.value, isDiscount)}
-                            className="w-full text-[11px] rounded-xl border border-outline-variant px-1.5 py-0.5 focus:border-primary focus:outline-none placeholder:text-outline-variant"
-                          />
-                          <input
-                            type="text"
-                            placeholder="Faults (optional)"
-                            value={item.faults || ''}
-                            onChange={e => pos.setItemFaults(item.product.id, item.variant?.id ?? null, e.target.value, isDiscount)}
-                            className="w-full text-[11px] rounded-xl border border-outline-variant px-1.5 py-0.5 focus:border-primary focus:outline-none placeholder:text-outline-variant"
-                          />
-                        </div>
-                      )}
+                      {(() => {
+                        const lineKey = `${item.product.id}-${item.variant?.id}-${isDiscount}`
+                        const showImei = item.product.is_serialized || item.imei !== undefined || imeiOpen.has(lineKey)
+                        if (item.product.is_service) return null
+                        if (!showImei) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setImeiOpen(prev => new Set(prev).add(lineKey))}
+                              className="mt-0.5 text-[11px] font-medium text-primary hover:underline"
+                            >
+                              + Add IMEI / S/N
+                            </button>
+                          )
+                        }
+                        return (
+                          <div className="mt-1 flex flex-col gap-1 pr-1">
+                            <input
+                              type="text"
+                              placeholder="IMEI / S/N (optional)"
+                              value={item.imei || ''}
+                              autoFocus={imeiOpen.has(lineKey) && !item.imei}
+                              onChange={e => pos.setItemImei(item.product.id, item.variant?.id ?? null, e.target.value, isDiscount)}
+                              className="w-full text-[11px] rounded-xl border border-outline-variant px-1.5 py-0.5 focus:border-primary focus:outline-none placeholder:text-outline-variant"
+                            />
+                            {item.product.is_serialized && (
+                              <input
+                                type="text"
+                                placeholder="Faults (optional)"
+                                value={item.faults || ''}
+                                onChange={e => pos.setItemFaults(item.product.id, item.variant?.id ?? null, e.target.value, isDiscount)}
+                                className="w-full text-[11px] rounded-xl border border-outline-variant px-1.5 py-0.5 focus:border-primary focus:outline-none placeholder:text-outline-variant"
+                              />
+                            )}
+                          </div>
+                        )
+                      })()}
                     </td>
                     {/* Unit price cell — shows original crossed out + sale price for discount items */}
                     <td className="px-2 py-2.5 align-middle text-right">

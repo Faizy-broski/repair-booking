@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, Plus, Minus, ChevronDown, ChevronUp } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -83,6 +83,14 @@ export function CloseRegisterModal({
     ? (sessionStats.card_sales ?? 0) + (sessionStats.repair_card_deposits ?? 0) + (sessionStats.credit_repayments_card ?? 0)
       - (sessionStats.card_refunds ?? 0) - (sessionStats.repair_card_refunds ?? 0)
     : null
+  // Card Total is taken straight from the card payments recorded in the
+  // system — staff only count the cash drawer. Kept in sync (and sent to the
+  // close RPC via closingCardTotal) whenever the recorded card figure changes.
+  useEffect(() => {
+    if (!open || zReport || expectedNetCardTotal === null) return
+    const next = expectedNetCardTotal.toFixed(2)
+    if (closingCardTotal !== next) setClosingCardTotal(next)
+  }, [open, zReport, expectedNetCardTotal, closingCardTotal, setClosingCardTotal])
   const verifiedTotal = denomTotal(closingDenoms) + (parseFloat(closingCardTotal) || 0)
   const difference = expectedCash !== null ? verifiedTotal - expectedCash : null
   const hasDiscrepancy = difference !== null && Math.abs(difference) > 0.01
@@ -192,6 +200,12 @@ export function CloseRegisterModal({
                 <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-3">
                   <p className="text-xs text-cyan-700">Credit Repaid (Cash)</p>
                   <p className="mt-0.5 font-semibold text-cyan-700">+{formatCurrency(zReport.credit_repayments_cash ?? 0)}</p>
+                </div>
+              )}
+              {(zReport.credit_repayments_card ?? 0) > 0 && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50 p-3">
+                  <p className="text-xs text-sky-700">Credit Repaid (Card)</p>
+                  <p className="mt-0.5 font-semibold text-sky-700">+{formatCurrency(zReport.credit_repayments_card ?? 0)}</p>
                 </div>
               )}
               {(zReport.expenses ?? 0) > 0 && (
@@ -345,19 +359,14 @@ export function CloseRegisterModal({
           <div>
             <p className="mb-2 text-xs font-semibold text-on-surface-variant uppercase tracking-wide">Card Total</p>
             <input
-              type="number" min="0" step="0.01" placeholder="0.00"
+              type="number" readOnly placeholder="0.00"
               value={closingCardTotal}
-              onChange={e => setClosingCardTotal(e.target.value)}
-              className="h-9 w-full rounded-xl border border-outline-variant px-3 text-sm focus:border-primary focus:outline-none"
+              className="h-9 w-full cursor-not-allowed rounded-xl border border-outline-variant bg-surface-container-low px-3 text-sm font-semibold text-on-surface focus:outline-none"
             />
-            <p className="mt-1 text-xs text-outline">Enter today&apos;s total card payments from your card machine&apos;s report — Expected Cash now includes card takings, so this is needed to verify against it.</p>
-            {expectedNetCardTotal !== null && (
-              <p className="mt-1 text-xs font-medium text-amber-600">
-                {(sessionStats?.card_refunds ?? 0) > 0
-                  ? <>Expect around {formatCurrency(expectedNetCardTotal)} — this shift had {formatCurrency(sessionStats?.card_refunds ?? 0)} in card refunds, so the card machine&apos;s report should already be lower than gross Card Sales by that much. Don&apos;t enter the raw Card Sales figure.</>
-                  : <>Expect around {formatCurrency(expectedNetCardTotal)} (no card refunds this shift, so this matches Card Sales).</>}
-              </p>
-            )}
+            <p className="mt-1 text-xs text-outline">
+              Filled in automatically from the card payments recorded this shift
+              (sales + repairs + credit repaid by card{(sessionStats?.card_refunds ?? 0) + (sessionStats?.repair_card_refunds ?? 0) > 0 ? ', minus card refunds' : ''}). Just count the cash drawer above.
+            </p>
           </div>
 
           {sessionStats && (() => {
@@ -471,6 +480,12 @@ export function CloseRegisterModal({
                             <p className="mt-0.5 font-semibold text-cyan-700">+{formatCurrency(sessionStats.credit_repayments_cash ?? 0)}</p>
                           </div>
                         )}
+                        {(sessionStats.credit_repayments_card ?? 0) > 0 && (
+                          <div className="rounded-xl border border-sky-200 bg-sky-50 p-3">
+                            <p className="text-xs text-sky-700">Credit Repaid (Card)</p>
+                            <p className="mt-0.5 font-semibold text-sky-700">+{formatCurrency(sessionStats.credit_repayments_card ?? 0)}</p>
+                          </div>
+                        )}
                         {(sessionStats.expenses ?? 0) > 0 && (
                           <div className="rounded-xl border border-rose-200 bg-rose-50 p-3">
                             <p className="text-xs text-rose-700">Expense</p>
@@ -486,6 +501,9 @@ export function CloseRegisterModal({
                       )}
                       {(sessionStats.credit_repayments_cash ?? 0) > 0 && (
                         <p className="mt-1 text-xs text-outline italic">Credit Repaid (Cash) is cash collected today against a balance sold in a prior shift — it affects Expected Cash but is not new revenue this shift.</p>
+                      )}
+                      {(sessionStats.credit_repayments_card ?? 0) > 0 && (
+                        <p className="mt-1 text-xs text-outline italic">Credit Repaid (Card) is card money collected today against an older credit balance — it is included in the expected card total, so it must appear on your card machine report.</p>
                       )}
                     </div>
 
