@@ -43,6 +43,8 @@ interface SaleRow {
   reference?: string
   purpose?: 'plain' | 'expense' | 'buyback' | 'trade_in' | 'gift_card_sale' | null
   product_name?: string | null
+  // Product lines on a sale/refund/exchange row (added by getSalesLedger)
+  items?: { name: string; quantity: number }[]
 }
 
 interface ExchangeNewItem {
@@ -826,6 +828,38 @@ export default function SalesPage() {
       cell: ({ getValue }) => formatDateTime(getValue() as string),
     },
     {
+      id: 'items',
+      header: 'Items',
+      enableSorting: false,
+      cell: ({ row }) => {
+        const sale = row.original
+        const items = sale.items ?? []
+        if (items.length === 0) {
+          return sale.product_name
+            ? <span className="text-on-surface">{sale.product_name}</span>
+            : <span className="text-outline">—</span>
+        }
+        const shown = items.slice(0, 2)
+        const more = items.length - shown.length
+        return (
+          <button
+            type="button"
+            onClick={() => viewDetail(sale)}
+            title={items.map(i => `${i.quantity} × ${i.name}`).join('\n')}
+            className="block max-w-[280px] text-left"
+          >
+            {shown.map((i, idx) => (
+              <span key={idx} className="block truncate text-sm text-on-surface">
+                {i.quantity > 1 && <span className="text-outline">{i.quantity} × </span>}
+                {i.name}
+              </span>
+            ))}
+            {more > 0 && <span className="text-xs text-primary">+{more} more</span>}
+          </button>
+        )
+      },
+    },
+    {
       accessorKey: 'customers',
       header: 'Customer',
       cell: ({ getValue }) => customerName(getValue() as SaleRow['customers']),
@@ -1114,7 +1148,7 @@ export default function SalesPage() {
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-outline" />
             <input
               type="text"
-              placeholder="Invoice # or customer name…"
+              placeholder="Invoice #, customer or product name…"
               className="h-10 w-full rounded-full border border-outline-variant pl-10 pr-8 text-sm focus:border-primary focus:outline-none"
               value={searchInput}
               onChange={e => setSearchInput(e.target.value)}

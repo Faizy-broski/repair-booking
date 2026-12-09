@@ -342,6 +342,7 @@ const createSchema = z.object({
   scheduled_start: z.string().datetime({ offset: true }).optional().nullable(),
   scheduled_end: z.string().datetime({ offset: true }).optional().nullable(),
   issue: z.string().min(1),
+  diagnosis: z.string().optional().nullable(),
   estimated_cost: z.number().min(0).optional().nullable(),
   deposit_paid: z.number().min(0).default(0),
   notify_customer: z.boolean().default(true),
@@ -383,6 +384,36 @@ const createSchema = z.object({
 })
 
 const updateSchema = createSchema.partial().omit({ branch_id: true })
+
+// One line added to an already-booked job. product_id set = catalog part or
+// service (stock handled for physical parts); omitted = a custom charge line.
+const addPartSchema = z.object({
+  product_id: z.string().uuid().optional().nullable(),
+  variant_id: z.string().uuid().optional().nullable(),
+  name: z.string().trim().min(1),
+  quantity: z.number().int().min(1).default(1),
+  unit_price: z.number().min(0).default(0),
+  discount_type: z.enum(['fixed', 'percent']).default('fixed'),
+  discount_value: z.number().min(0).default(0),
+  warranty_days: z.number().int().min(0).default(0),
+  add_to_bill: z.boolean().default(true),
+  // Cost for a line without stock (hand-typed part, service). Stocked parts
+  // ignore it and keep their FIFO cost. Needs migration 217.
+  unit_cost: z.number().min(0).optional().nullable(),
+})
+
+// Price/discount change on a line already on the job. No stock moves.
+// unit_cost is only accepted for lines without stock (hand-typed / service).
+const updatePartSchema = z.object({
+  unit_price: z.number().min(0),
+  discount_type: z.enum(['fixed', 'percent']).default('fixed'),
+  discount_value: z.number().min(0).default(0),
+  unit_cost: z.number().min(0).optional().nullable(),
+})
+
+const isRefundedStatus = (s: unknown) => String(s ?? '').toLowerCase().trim() === 'refunded'
+const usedCreditOrPoints = (splits: unknown) =>
+  Array.isArray(splits) && splits.some((x: any) => x?.method === 'store_credit' || x?.method === 'loyalty_points')
 
 const conflictSchema = z.object({
   assigned_to: z.string().uuid(),
@@ -478,6 +509,142 @@ async function persistRepairPaymentSplits(
   )
 }
 
+// Everything a status change must do: the update_repair_status RPC (history
+// row, collected_at, warranty start), refund restock + reversals, commission,
+// and the customer notification. Shared by PATCH /:id/status and the generic
+// PATCH /:id, so a status changed from the edit form is never a bare column
+// write that the register, ledger and history would miss.
+async function applyStatusChange(
+  ctx: RequestContext,
+  id: string,
+  data: { status: string; note: string; send_email: boolean }
+) {
+    await RepairService.updateStatus(id, data.status, data.note, ctx.auth.userId)
+
+    // When marked as refunded, record the deposit_paid as the refund_amount
+    // and restore any store credit / loyalty points that were used to pay for it.
+    // Custom status names keep the business's own casing (e.g. "REFUNDED"),
+    // so match case-insensitively like repair-financials.service does.
+    if (data.status.toLowerCase().trim() === 'refunded') {
+      // Put the job's parts back into stock. Idempotent (returns only what's
+      // still out per stock_movements), so it runs on every refund save.
+      const { error: restoreError } = await adminSupabase.rpc('restore_repair_parts_on_refund' as any, {
+        p_repair_id: id,
+      })
+      if (restoreError) console.error('[RepairController.updateStatus] restore_repair_parts_on_refund failed:', restoreError)
+
+      const branchId = ctx.auth.branchId ?? null
+      const repair = await RepairService.getById(id, branchId)
+      // Skip if already refunded — re-saving the status must not reverse
+      // store credit / loyalty a second time.
+      if (repair && !((repair as any).refund_amount > 0)) {
+        const depositPaid = (repair as any).deposit_paid ?? 0
+        await RepairService.update(id, undefined, { refund_amount: depositPaid } as any, ctx.auth.userId)
+
+        const customerId = (repair as any).customer_id
+        if (customerId) {
+          const note = `Refund reversal for repair #${(repair as any).job_number ?? id.slice(-8)}`
+
+          const { data: creditDebits } = await adminSupabase
+            .from('store_credit_transactions')
+            .select('amount')
+            .eq('business_id', ctx.businessId)
+            .eq('customer_id', customerId)
+            .eq('reference_type', 'repair')
+            .eq('reference_id', id)
+            .eq('type', 'debit')
+          for (const txn of creditDebits ?? []) {
+            await StoreCreditService.credit(ctx.businessId, customerId, -(txn as any).amount, {
+              note, referenceId: id, referenceType: 'repair_refund',
+            }).catch(() => {})
+          }
+
+          const { data: loyaltyRedemptions } = await adminSupabase
+            .from('loyalty_transactions')
+            .select('points')
+            .eq('business_id', ctx.businessId)
+            .eq('customer_id', customerId)
+            .eq('reference_type', 'repair')
+            .eq('reference_id', id)
+            .eq('type', 'redeemed')
+          for (const txn of loyaltyRedemptions ?? []) {
+            await LoyaltyService.addPoints(ctx.businessId, customerId, -(txn as any).points, 'adjusted', id).catch(() => {})
+          }
+        }
+      }
+    }
+
+    // Fire-and-forget commission recording on completion
+    if (data.status === 'completed') {
+      const branchId = ctx.auth.branchId ?? null
+      RepairService.getById(id, branchId).then((repair) => {
+        if (repair?.assigned_to) {
+          const total = Number((repair as Record<string, unknown>).estimated_cost ?? 0)
+          CommissionService.recordForRepair(ctx.businessId, repair.assigned_to, id, total).catch(() => {})
+        }
+      }).catch(() => {})
+    }
+
+    // Non-blocking notification via NotificationEngine — always fires on every status change.
+    // The NotificationEngine checks whether an active template exists for this event;
+    // if none is configured the call is a no-op.  send_email flag is no longer the gate.
+    const branchId = ctx.auth.branchId ?? null
+    Promise.all([
+      RepairService.getById(id, branchId),
+      adminSupabase.from('businesses').select('name, phone, email, currency').eq('id', ctx.businessId).single()
+    ]).then(([repair, { data: business }]) => {
+      if (repair?.customers) {
+        const customerName = `${repair.customers.first_name} ${repair.customers.last_name ?? ''}`.trim()
+        const deviceInfo = [repair.device_brand, repair.device_model].filter(Boolean).join(' ') || 'Device'
+        const businessName = business?.name ?? 'RepairBooking'
+        const pricing = getRepairPricingVariables(repair, (business as any)?.currency ?? 'GBP')
+
+        const STATUS_LABELS: Record<string, string> = {
+          received: 'Received', in_progress: 'In Progress', waiting_parts: 'Waiting for Parts',
+          repaired: 'Repaired & Ready', unrepairable: 'Unfortunately Unrepairable', collected: 'Collected',
+        }
+        const triggerEvent = data.status === 'repaired' ? 'repair_ready' : 'ticket_status_changed'
+
+        NotificationEngine.fire(triggerEvent as any, {
+          businessId: ctx.businessId,
+          branchId,
+          relatedId: id,
+          relatedType: 'repair',
+          variables: {
+            customer_name:  customerName,
+            ticket_number:  repair.job_number,
+            device_type:    repair.device_type ?? '',
+            device_brand:   repair.device_brand ?? '',
+            device_model:   deviceInfo,
+            issue:          repair.issue ?? '',
+            status:         STATUS_LABELS[data.status] ?? data.status,
+            note:           data.note || '',
+            store_name:     businessName,
+            store_phone:    business?.phone ?? '',
+            store_email:    business?.email ?? '',
+            ...pricing,
+          },
+          recipient: {
+            email: repair.customers.email ?? null,
+            phone: repair.customers.phone ?? null,
+          },
+        }).catch(console.error)
+
+        // Mark email sent in status history
+        if (data.send_email) {
+          adminSupabase
+            .from('repair_status_history')
+            .update({ email_sent: true })
+            .eq('repair_id', id)
+            .eq('new_status', data.status)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .then()
+        }
+      }
+    }).catch(console.error)
+}
+
 export const RepairController = {
   async list(request: NextRequest, ctx: RequestContext) {
     const { searchParams } = request.nextUrl
@@ -503,7 +670,8 @@ export const RepairController = {
     try {
       const repair = await RepairService.getById(id, branchId)
       if (!repair) return notFound('Repair not found')
-      return ok(repair)
+      const edit_log = await RepairService.getEditLog(id)
+      return ok({ ...repair, edit_log })
     } catch (err) {
       return serverError('Failed to fetch repair', err)
     }
@@ -528,6 +696,9 @@ export const RepairController = {
   async create(request: NextRequest, ctx: RequestContext) {
     const { data, error } = await validateBody(request, createSchema)
     if (error) return error
+    if ((data.deposit_paid ?? 0) > 0.005 && (data.payment_splits ?? []).length === 0) {
+      return badRequest(`Choose how the customer paid the £${Number(data.deposit_paid).toFixed(2)} (Cash, Card…) so it shows in the till and reports.`)
+    }
     const splitError = validatePaymentSplits(data.payment_splits, data.deposit_paid ?? 0)
     if (splitError) return badRequest(splitError)
     try {
@@ -704,17 +875,46 @@ export const RepairController = {
     try {
       const { data: existing } = await adminSupabase
         .from('repairs')
-        .select('deposit_paid, payment_splits')
+        .select('deposit_paid, payment_splits, status, customer_id')
         .eq('id', id)
         .single()
 
       const priorDeposit = (existing as any)?.deposit_paid ?? 0
+      // Money already taken is in repair_payments (register, ledger, reports).
+      // Lowering deposit_paid would leave those rows orphaned, so giving money
+      // back must go through Refund, never an edit.
+      if (data.deposit_paid !== undefined && data.deposit_paid < priorDeposit - 0.005) {
+        return badRequest(`£${Number(priorDeposit).toFixed(2)} has already been paid on this job. To give money back, mark the job as Refunded instead of lowering the amount paid.`)
+      }
       const paymentDue = (data.deposit_paid ?? priorDeposit) - priorDeposit
+      // Every penny taken needs a payment row (register, ledger, reports read
+      // repair_payments, not deposit_paid).
+      if (paymentDue > 0.005 && (data.payment_splits ?? []).length === 0) {
+        return badRequest(`Choose how the customer paid the extra £${paymentDue.toFixed(2)} (Cash, Card…) so it shows in the till and reports.`)
+      }
+      if (paymentDue > 0.005 && isRefundedStatus((existing as any)?.status)) {
+        return badRequest('This job was refunded. Take new payments on a new job.')
+      }
+      // Store credit / points were taken from the current customer; a later
+      // refund gives them back to whoever the job belongs to then.
+      if (data.customer_id !== undefined && data.customer_id !== (existing as any)?.customer_id
+          && usedCreditOrPoints((existing as any)?.payment_splits)) {
+        return badRequest("This job was paid with store credit or loyalty points, so its customer can't be changed.")
+      }
       const splitError = validatePaymentSplits(data.payment_splits ?? [], paymentDue)
       if (splitError) return badRequest(splitError)
 
-      const { parts, store_credit_applied, loyalty_points_applied, payment_splits = [], ...repairPayload } = data
-      const repair = await RepairService.update(id, branchId, repairPayload)
+      const {
+        parts, store_credit_applied, loyalty_points_applied, payment_splits = [],
+        status: newStatus, ...repairPayload
+      } = data
+      const repair = await RepairService.update(id, branchId, repairPayload, ctx.auth.userId)
+
+      // A status change runs the full status flow (history, collected_at,
+      // refund restock, commission, notification) — never a bare write.
+      if (repair && newStatus && newStatus !== (existing as any)?.status) {
+        await applyStatusChange(ctx, id, { status: newStatus, note: 'Changed from Edit Job', send_email: false })
+      }
 
       if (repair && payment_splits.length > 0) {
         await persistRepairPaymentSplits(
@@ -731,7 +931,7 @@ export const RepairController = {
           })
         : null
 
-      return ok({ ...repair, credit_apply_warning })
+      return ok({ ...repair, ...(newStatus ? { status: newStatus } : {}), credit_apply_warning })
     } catch (err) {
       return serverError('Failed to update repair', err)
     }
@@ -741,133 +941,7 @@ export const RepairController = {
     const { data, error } = await validateBody(request, statusSchema)
     if (error) return error
     try {
-      await RepairService.updateStatus(id, data.status, data.note, ctx.auth.userId)
-
-      // When marked as refunded, record the deposit_paid as the refund_amount
-      // and restore any store credit / loyalty points that were used to pay for it.
-      // Custom status names keep the business's own casing (e.g. "REFUNDED"),
-      // so match case-insensitively like repair-financials.service does.
-      if (data.status.toLowerCase().trim() === 'refunded') {
-        // Put the job's parts back into stock. Idempotent (returns only what's
-        // still out per stock_movements), so it runs on every refund save.
-        const { error: restoreError } = await adminSupabase.rpc('restore_repair_parts_on_refund' as any, {
-          p_repair_id: id,
-        })
-        if (restoreError) console.error('[RepairController.updateStatus] restore_repair_parts_on_refund failed:', restoreError)
-
-        const branchId = ctx.auth.branchId ?? null
-        const repair = await RepairService.getById(id, branchId)
-        // Skip if already refunded — re-saving the status must not reverse
-        // store credit / loyalty a second time.
-        if (repair && !((repair as any).refund_amount > 0)) {
-          const depositPaid = (repair as any).deposit_paid ?? 0
-          await adminSupabase
-            .from('repairs')
-            .update({ refund_amount: depositPaid })
-            .eq('id', id)
-
-          const customerId = (repair as any).customer_id
-          if (customerId) {
-            const note = `Refund reversal for repair #${(repair as any).job_number ?? id.slice(-8)}`
-
-            const { data: creditDebits } = await adminSupabase
-              .from('store_credit_transactions')
-              .select('amount')
-              .eq('business_id', ctx.businessId)
-              .eq('customer_id', customerId)
-              .eq('reference_type', 'repair')
-              .eq('reference_id', id)
-              .eq('type', 'debit')
-            for (const txn of creditDebits ?? []) {
-              await StoreCreditService.credit(ctx.businessId, customerId, -(txn as any).amount, {
-                note, referenceId: id, referenceType: 'repair_refund',
-              }).catch(() => {})
-            }
-
-            const { data: loyaltyRedemptions } = await adminSupabase
-              .from('loyalty_transactions')
-              .select('points')
-              .eq('business_id', ctx.businessId)
-              .eq('customer_id', customerId)
-              .eq('reference_type', 'repair')
-              .eq('reference_id', id)
-              .eq('type', 'redeemed')
-            for (const txn of loyaltyRedemptions ?? []) {
-              await LoyaltyService.addPoints(ctx.businessId, customerId, -(txn as any).points, 'adjusted', id).catch(() => {})
-            }
-          }
-        }
-      }
-
-      // Fire-and-forget commission recording on completion
-      if (data.status === 'completed') {
-        const branchId = ctx.auth.branchId ?? null
-        RepairService.getById(id, branchId).then((repair) => {
-          if (repair?.assigned_to) {
-            const total = Number((repair as Record<string, unknown>).estimated_cost ?? 0)
-            CommissionService.recordForRepair(ctx.businessId, repair.assigned_to, id, total).catch(() => {})
-          }
-        }).catch(() => {})
-      }
-
-      // Non-blocking notification via NotificationEngine — always fires on every status change.
-      // The NotificationEngine checks whether an active template exists for this event;
-      // if none is configured the call is a no-op.  send_email flag is no longer the gate.
-      const branchId = ctx.auth.branchId ?? null
-      Promise.all([
-        RepairService.getById(id, branchId),
-        adminSupabase.from('businesses').select('name, phone, email, currency').eq('id', ctx.businessId).single()
-      ]).then(([repair, { data: business }]) => {
-        if (repair?.customers) {
-          const customerName = `${repair.customers.first_name} ${repair.customers.last_name ?? ''}`.trim()
-          const deviceInfo = [repair.device_brand, repair.device_model].filter(Boolean).join(' ') || 'Device'
-          const businessName = business?.name ?? 'RepairBooking'
-          const pricing = getRepairPricingVariables(repair, (business as any)?.currency ?? 'GBP')
-
-          const STATUS_LABELS: Record<string, string> = {
-            received: 'Received', in_progress: 'In Progress', waiting_parts: 'Waiting for Parts',
-            repaired: 'Repaired & Ready', unrepairable: 'Unfortunately Unrepairable', collected: 'Collected',
-          }
-          const triggerEvent = data.status === 'repaired' ? 'repair_ready' : 'ticket_status_changed'
-
-          NotificationEngine.fire(triggerEvent as any, {
-            businessId: ctx.businessId,
-            branchId,
-            relatedId: id,
-            relatedType: 'repair',
-            variables: {
-              customer_name:  customerName,
-              ticket_number:  repair.job_number,
-              device_type:    repair.device_type ?? '',
-              device_brand:   repair.device_brand ?? '',
-              device_model:   deviceInfo,
-              issue:          repair.issue ?? '',
-              status:         STATUS_LABELS[data.status] ?? data.status,
-              note:           data.note || '',
-              store_name:     businessName,
-              store_phone:    business?.phone ?? '',
-              store_email:    business?.email ?? '',
-              ...pricing,
-            },
-            recipient: {
-              email: repair.customers.email ?? null,
-              phone: repair.customers.phone ?? null,
-            },
-          }).catch(console.error)
-
-          // Mark email sent in status history
-          if (data.send_email) {
-            adminSupabase
-              .from('repair_status_history')
-              .update({ email_sent: true })
-              .eq('repair_id', id)
-              .eq('new_status', data.status)
-              .order('created_at', { ascending: false })
-              .limit(1)
-              .then()
-          }
-        }
-      }).catch(console.error)
+      await applyStatusChange(ctx, id, data)
 
       return ok({ updated: true })
     } catch (err) {
@@ -1028,9 +1102,162 @@ export const RepairController = {
     }
   },
 
+  // Add one part/service line to a job that's already booked. Stock for a
+  // physical part is deducted (FIFO cost frozen) for this line only; the
+  // customer's total goes up only when add_to_bill is ticked. History is
+  // written by the repair_items trigger (migration 215).
+  async addPart(request: NextRequest, ctx: RequestContext, id: string) {
+    const { data, error } = await validateBody(request, addPartSchema)
+    if (error) return error
+    try {
+      const repair = await RepairService.getById(id, ctx.auth.branchId ?? undefined).catch(() => null)
+      if (!repair) return notFound('Repair not found')
+      if (isRefundedStatus((repair as any).status)) {
+        return badRequest("This job was refunded and its stock already returned, so parts can't be changed.")
+      }
+
+      const gross = data.unit_price * data.quantity
+      const discountAmount = data.discount_type === 'percent'
+        ? Math.min(gross, (gross * data.discount_value) / 100)
+        : Math.min(gross, data.discount_value)
+
+      const args: Record<string, unknown> = {
+        p_repair_id: id,
+        p_business_id: ctx.businessId,
+        p_user_id: ctx.auth.userId,
+        p_product_id: data.product_id ?? null,
+        p_variant_id: data.variant_id ?? null,
+        p_name: data.name,
+        p_quantity: data.quantity,
+        p_unit_price: data.unit_price,
+        p_discount_type: data.discount_type,
+        p_discount_value: data.discount_value,
+        p_discount_amount: Math.round(discountAmount * 100) / 100,
+        p_warranty_days: data.warranty_days,
+        p_add_to_bill: data.add_to_bill,
+      }
+      const sendsCost = (data.unit_cost ?? 0) > 0
+      let { data: itemId, error: rpcError } = await adminSupabase.rpc(
+        'add_repair_part' as any, (sendsCost ? { ...args, p_unit_cost: data.unit_cost } : args) as any
+      )
+      if (rpcError && sendsCost && /add_repair_part/.test(rpcError.message ?? '')) {
+        // Migration 217 not applied yet: save the line, then set its cost.
+        ;({ data: itemId, error: rpcError } = await adminSupabase.rpc('add_repair_part' as any, args as any))
+        if (!rpcError && itemId && !data.product_id) {
+          await adminSupabase.from('repair_items').update({ unit_cost: data.unit_cost } as any).eq('id', itemId as any)
+        }
+      }
+      if (rpcError) {
+        if (/add_repair_part/.test(rpcError.message ?? '')) {
+          return badRequest('Adding parts to a booked job needs database update 215 to be applied first.')
+        }
+        return badRequest(rpcError.message ?? 'Failed to add part')
+      }
+      return created({ id: itemId })
+    } catch (err) {
+      return serverError('Failed to add part', err)
+    }
+  },
+
+  // Remove one line: its stock goes back (cost layer restored) and, when
+  // remove_from_bill is set, its line total comes off the job's price.
+  async removePart(request: NextRequest, ctx: RequestContext, id: string, itemId: string) {
+    const removeFromBill = request.nextUrl.searchParams.get('remove_from_bill') !== 'false'
+    try {
+      const repair = await RepairService.getById(id, ctx.auth.branchId ?? undefined).catch(() => null)
+      if (!repair) return notFound('Repair not found')
+      const belongs = ((repair as any).repair_items ?? []).some((it: { id: string }) => it.id === itemId)
+      if (!belongs) return notFound('Part not found on this job')
+      if (isRefundedStatus((repair as any).status)) {
+        return badRequest("This job was refunded and its stock already returned, so parts can't be changed.")
+      }
+
+      const { error: rpcError } = await adminSupabase.rpc('remove_repair_part' as any, {
+        p_item_id: itemId,
+        p_business_id: ctx.businessId,
+        p_user_id: ctx.auth.userId,
+        p_remove_from_bill: removeFromBill,
+      } as any)
+      if (rpcError) {
+        if (/remove_repair_part/.test(rpcError.message ?? '')) {
+          return badRequest('Removing parts needs database update 215 to be applied first.')
+        }
+        return badRequest(rpcError.message ?? 'Failed to remove part')
+      }
+      return ok({ removed: true })
+    } catch (err) {
+      return serverError('Failed to remove part', err)
+    }
+  },
+
+  // Change a line's price/discount (and cost, for lines without stock) in
+  // place. Stock is untouched. Never touches the job total: the edit form
+  // sends the new total in the same save. Logged to the job's history.
+  async updatePart(request: NextRequest, ctx: RequestContext, id: string, itemId: string) {
+    const { data, error } = await validateBody(request, updatePartSchema)
+    if (error) return error
+    try {
+      const repair = await RepairService.getById(id, ctx.auth.branchId ?? undefined).catch(() => null)
+      if (!repair) return notFound('Repair not found')
+      if (isRefundedStatus((repair as any).status)) {
+        return badRequest("This job was refunded, so its parts can't be changed.")
+      }
+      const item = ((repair as any).repair_items ?? []).find((it: { id: string }) => it.id === itemId)
+      if (!item) return notFound('Part not found on this job')
+
+      let stocked = false
+      if (item.product_id) {
+        const { data: prod } = await adminSupabase.from('products').select('is_service').eq('id', item.product_id).single()
+        stocked = !(prod as any)?.is_service
+      }
+
+      const gross = data.unit_price * Number(item.quantity)
+      const discountAmount = Math.round((data.discount_type === 'percent'
+        ? Math.min(gross, (gross * data.discount_value) / 100)
+        : Math.min(gross, data.discount_value)) * 100) / 100
+
+      const patch: Record<string, unknown> = {
+        unit_price: data.unit_price,
+        discount_type: data.discount_type,
+        discount_value: data.discount_value,
+        discount_amount: discountAmount,
+      }
+      if (!stocked && data.unit_cost != null) patch.unit_cost = data.unit_cost
+
+      const { error: upErr } = await adminSupabase.from('repair_items').update(patch as any).eq('id', itemId)
+      if (upErr) return badRequest(upErr.message ?? 'Failed to update part')
+
+      // History (the table trigger only logs part add/remove).
+      const money = (n: unknown) => `£${Number(n ?? 0).toFixed(2)}`
+      const lineNet = (price: number, discAmt: number) => Math.max(0, price * Number(item.quantity) - discAmt)
+      const rows: Record<string, unknown>[] = []
+      const base = { business_id: ctx.businessId, repair_id: id, job_number: (repair as any).job_number, changed_by: ctx.auth.userId, action: 'field_change' }
+      const oldNet = lineNet(Number(item.unit_price ?? 0), Number(item.discount_amount ?? 0))
+      const newNet = lineNet(data.unit_price, discountAmount)
+      if (Math.abs(oldNet - newNet) >= 0.005 || Number(item.unit_price) !== data.unit_price) {
+        rows.push({ ...base, field: 'part_price', label: `Part price: ${item.name}`,
+          old_value: `${item.quantity} × ${money(item.unit_price)}${Number(item.discount_amount) > 0 ? ` − ${money(item.discount_amount)}` : ''}`,
+          new_value: `${item.quantity} × ${money(data.unit_price)}${discountAmount > 0 ? ` − ${money(discountAmount)}` : ''}`,
+          details: { item_id: itemId } })
+      }
+      if (patch.unit_cost !== undefined && Number(item.unit_cost ?? 0) !== data.unit_cost) {
+        rows.push({ ...base, field: 'part_cost', label: `Part cost: ${item.name}`,
+          old_value: money(item.unit_cost), new_value: money(data.unit_cost), details: { item_id: itemId } })
+      }
+      if (rows.length) {
+        const { error: logErr } = await (adminSupabase as any).from('repair_edit_log').insert(rows)
+        if (logErr) console.error('[RepairController.updatePart] history insert failed:', logErr)
+      }
+      return ok({ updated: true })
+    } catch (err) {
+      return serverError('Failed to update part', err)
+    }
+  },
+
   async remove(_request: NextRequest, ctx: RequestContext, id: string) {
     const branchId = ctx.auth.branchId ?? undefined
     try {
+      await RepairService.stampEditor(id, ctx.auth.userId)
       await RepairService.remove(id, branchId)
       return ok({ deleted: true })
     } catch (err: any) {

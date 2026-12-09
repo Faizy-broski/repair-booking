@@ -268,8 +268,28 @@ export const PosService = {
     const cashierMap = new Map((cashiers ?? []).map(c => [c.id, c]))
     const customerMap = new Map((customers ?? []).map(c => [c.id, c]))
 
+    // Product names per sale/refund/exchange row, so staff can spot the right
+    // sale for a refund or replacement without opening each one. One query for
+    // the whole page (≤ page size sale ids).
+    const saleIds = rows
+      .filter(r => r.record_type === 'sale' || r.record_type === 'refund' || r.record_type === 'exchange')
+      .map(r => r.id as string)
+    const itemsBySale = new Map<string, { name: string; quantity: number }[]>()
+    if (saleIds.length) {
+      const { data: items } = await adminSupabase
+        .from('sale_items')
+        .select('sale_id, name, quantity')
+        .in('sale_id', saleIds)
+      for (const it of (items ?? []) as { sale_id: string; name: string; quantity: number }[]) {
+        const list = itemsBySale.get(it.sale_id) ?? []
+        list.push({ name: it.name, quantity: it.quantity })
+        itemsBySale.set(it.sale_id, list)
+      }
+    }
+
     const enriched = rows.map(r => ({
       ...r,
+      items: itemsBySale.get(r.id as string) ?? [],
       total: r.amount, // alias so the Sales table's existing `total` column works for every record type
       profiles: r.cashier_id ? { full_name: cashierMap.get(r.cashier_id as string)?.full_name ?? null } : null,
       customers: r.customer_id ? (() => {

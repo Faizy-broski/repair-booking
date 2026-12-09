@@ -2,7 +2,7 @@
 import { useState, useEffect, use } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Edit, Clock, ClipboardList, Receipt, BookOpen, Printer, FlaskConical } from 'lucide-react'
+import { ArrowLeft, Edit, Clock, ClipboardList, Receipt, BookOpen, Printer, FlaskConical, Plus, Trash2, Pencil } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/brand-spinner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -21,6 +21,8 @@ import { PatternLock } from '@/components/ui/pattern-lock'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/shared/page-header'
 import { repairStatusChip } from '@/components/repairs/repair-status-chip'
+import { AddPartModal } from '@/components/repairs/add-part-modal'
+import { RepairHistory, type EditLogRow } from '@/components/repairs/repair-history'
 
 
 interface Technician {
@@ -94,6 +96,9 @@ interface RepairDetail {
     profiles: { full_name: string | null } | null
   }[]
   custom_fields: Record<string, any> | null
+  is_rush?: boolean | null
+  // Permanent change log (migration 215) — [] until that migration is applied.
+  edit_log?: EditLogRow[]
 }
 
 export default function RepairDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -120,6 +125,8 @@ export default function RepairDetailPage({ params }: { params: Promise<{ id: str
   const [customerNoteDraft, setCustomerNoteDraft] = useState('')
   const [staffNoteDraft, setStaffNoteDraft] = useState('')
   const [savingNotes, setSavingNotes] = useState(false)
+  const [addPartOpen, setAddPartOpen] = useState(false)
+  const [removingPartId, setRemovingPartId] = useState<string | null>(null)
 
   // ── Main repair data ──────────────────────────────────────────────────────────
   const { data: repair, isLoading: loading } = useQuery<RepairDetail | null>({
@@ -215,9 +222,38 @@ export default function RepairDetailPage({ params }: { params: Promise<{ id: str
     const res = await fetch(`/api/repairs/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ custom_fields: values }),
+      // Merge onto the stored blob so due_date / notes / payment_method kept
+      // alongside the custom-field values are never wiped by this save.
+      body: JSON.stringify({ custom_fields: { ...(repair?.custom_fields ?? {}), ...values } }),
     })
     if (!res.ok) setCustomFieldValues(prev)  // rollback on failure
+    else queryClient.invalidateQueries({ queryKey: ['repair-detail', id] })
+  }
+
+  function refreshRepair() {
+    queryClient.invalidateQueries({ queryKey: ['repair-detail', id] })
+    queryClient.invalidateQueries({ queryKey: ['repairs', activeBranch?.id] })
+    queryClient.invalidateQueries({ queryKey: ['repairs-stats', activeBranch?.id], exact: true })
+  }
+
+  async function removePart(item: { id: string; name: string; quantity: number; unit_price: number; discount_amount: number }) {
+    const lineTotal = Math.max(0, item.unit_price * item.quantity - (item.discount_amount || 0))
+    if (!window.confirm(`Remove "${item.name}" from this job? Its stock goes back into inventory.`)) return
+    const removeFromBill = lineTotal > 0
+      ? window.confirm(`Also take ${formatCurrency(lineTotal)} off the customer's bill?\n\nOK = yes, reduce the job total\nCancel = no, keep the price as it is`)
+      : false
+    setRemovingPartId(item.id)
+    try {
+      const res = await fetch(`/api/repairs/${id}/parts/${item.id}?remove_from_bill=${removeFromBill}`, { method: 'DELETE' })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json?.error?.message ?? json?.message ?? 'Failed to remove part')
+      toast.success(`Removed ${item.name}`)
+      refreshRepair()
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setRemovingPartId(null)
+    }
   }
 
   // Customer/staff notes live in custom_fields.customer_note / .staff_note (this is what
@@ -356,8 +392,15 @@ export default function RepairDetailPage({ params }: { params: Promise<{ id: str
           description={formatDateTime(repair.created_at)}
           actions={
             <>
-              <Button variant="ghost" size="icon" onClick={() => router.back()} className="h-8 w-8 shrink-0 text-on-surface-variant hover:text-on-surface">
+              <Button
+                variant="outline"
+                size="sm"
+                // Opened from a link/new tab there is no history — go to the list instead.
+                onClick={() => (window.history.length > 1 ? router.back() : router.push('/repairs'))}
+                className="shrink-0"
+              >
                 <ArrowLeft className="h-4 w-4" strokeWidth={2.5} />
+                Back
               </Button>
               {(() => {
                 const sc = customStatuses.find((cs) => cs.name === repair.status)
@@ -375,6 +418,10 @@ export default function RepairDetailPage({ params }: { params: Promise<{ id: str
               <Button variant="outline" onClick={() => setSlipOpen(true)} size="sm" className="shrink-0">
                 <Printer className="h-4 w-4" />
                 <span className="hidden sm:inline">Print Slip</span>
+              </Button>
+              <Button variant="outline" onClick={() => router.push(`/repairs?edit=${repair.id}`)} size="sm" className="shrink-0">
+                <Pencil className="h-4 w-4" />
+                <span className="hidden sm:inline">Edit</span>
               </Button>
               <Button onClick={() => setStatusModalOpen(true)} size="sm" className="shrink-0">
                 <Edit className="h-4 w-4" />
@@ -632,16 +679,25 @@ export default function RepairDetailPage({ params }: { params: Promise<{ id: str
       )}
 
       {/* Parts used */}
-      {repair.repair_items.length > 0 && (
+      {(
         <Card>
-          <CardHeader><CardTitle className="text-sm">Parts / Services Used</CardTitle></CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <CardTitle className="text-sm">Parts / Services Used</CardTitle>
+            <Button variant="outline" size="sm" onClick={() => setAddPartOpen(true)} className="h-7 px-2 text-xs">
+              <Plus className="h-3.5 w-3.5" /> Add part
+            </Button>
+          </CardHeader>
           <CardContent>
+            {repair.repair_items.length === 0 ? (
+              <p className="text-sm text-outline">No parts or services added yet.</p>
+            ) : (
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-outline-variant text-xs text-on-surface-variant">
                   <th className="py-1 text-left">Item</th>
                   <th className="py-1 text-right">Qty</th>
                   <th className="py-1 text-right">Price</th>
+                  <th className="w-8 py-1" />
                 </tr>
               </thead>
               <tbody>
@@ -658,50 +714,41 @@ export default function RepairDetailPage({ params }: { params: Promise<{ id: str
                         )}
                         {formatCurrency(netUnitPrice)}
                       </td>
+                      <td className="py-1.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => removePart(item)}
+                          disabled={removingPartId === item.id}
+                          title="Remove part"
+                          className="rounded p-1 text-outline hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
                     </tr>
                   )
                 })}
               </tbody>
             </table>
+            )}
           </CardContent>
         </Card>
       )}
 
-      {/* Status history */}
+      {/* Full history: status changes + every edit, part, payment */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-sm">
             <Clock className="h-4 w-4" />
-            Status History
+            History
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="space-y-3">
-            {repair.repair_status_history.map((h) => (
-              <div key={h.id} className="flex items-start gap-3 text-sm">
-                <div className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-primary" />
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    {(() => {
-                      const sc = customStatuses.find((cs) => cs.name === h.new_status)
-                      return (
-                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${repairStatusChip(h.new_status)}`}>
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" style={sc?.color ? { backgroundColor: sc.color } : undefined} />
-                          {h.new_status}
-                        </span>
-                      )
-                    })()}
-                    {h.email_sent && <span className="text-xs text-green-600">Email sent</span>}
-                  </div>
-                  {h.note && <p className="mt-0.5 text-on-surface-variant">{h.note}</p>}
-                  <p className="text-xs text-outline">
-                    {formatDateTime(h.created_at)}
-                    {h.profiles?.full_name && ` · ${h.profiles.full_name}`}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
+          <RepairHistory
+            statusHistory={repair.repair_status_history}
+            editLog={repair.edit_log ?? []}
+            statusColor={(st) => customStatuses.find((cs) => cs.name === st)?.color}
+          />
         </CardContent>
       </Card>
 
@@ -838,6 +885,14 @@ export default function RepairDetailPage({ params }: { params: Promise<{ id: str
           onClose={() => setEmailPrompt(null)}
         />
       )}
+
+      <AddPartModal
+        open={addPartOpen}
+        onClose={() => setAddPartOpen(false)}
+        onAdded={refreshRepair}
+        repairId={repair.id}
+        branchId={repair.branch_id}
+      />
 
       <RepairInvoiceModal
         open={invoiceModalOpen}

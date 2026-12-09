@@ -42,13 +42,19 @@ export const TicketLabelService = {
     if (error) throw error
   },
 
-  async setRepairLabels(repairId: string, labelIds: string[]) {
-    const { data, error } = await adminSupabase
+  async setRepairLabels(repairId: string, labelIds: string[], userId?: string | null) {
+    const run = (body: Record<string, unknown>) => (adminSupabase as any)
       .from('repairs')
-      .update({ label_ids: labelIds })
+      .update(body)
       .eq('id', repairId)
       .select('id, label_ids')
       .single()
+    const stamp = userId ? { last_edited_by: userId, last_edited_at: new Date().toISOString() } : {}
+    let { data, error } = await run({ label_ids: labelIds, ...stamp })
+    // Stamp columns arrive with migration 215; save labels regardless.
+    if (error && userId && /last_edited/.test(error.message ?? '')) {
+      ;({ data, error } = await run({ label_ids: labelIds }))
+    }
     if (error) throw error
     return data
   },

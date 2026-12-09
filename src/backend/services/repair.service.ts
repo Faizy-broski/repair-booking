@@ -117,12 +117,47 @@ export const RepairService = {
     return data
   },
 
-  async update(id: string, branchId: string | undefined, payload: UpdateTables<'repairs'>) {
-    let q = db('repairs').update(payload).eq('id', id)
-    if (branchId) q = q.eq('branch_id', branchId)
-    const { data, error } = await q.select().single()
+  // userId is stamped as last_edited_by/last_edited_at so the repair_edit_log
+  // trigger (migration 215) credits the change to this person. A write that
+  // doesn't stamp is logged as "System", so every caller should pass it.
+  async update(id: string, branchId: string | undefined, payload: UpdateTables<'repairs'>, userId?: string | null) {
+    const run = (body: Record<string, unknown>) => {
+      let q = db('repairs').update(body).eq('id', id)
+      if (branchId) q = q.eq('branch_id', branchId)
+      return q.select().single()
+    }
+    const stamped = userId
+      ? { ...payload, last_edited_by: userId, last_edited_at: new Date().toISOString() }
+      : payload
+    let { data, error } = await run(stamped as Record<string, unknown>)
+    // Before migration 215 is applied the stamp columns don't exist yet —
+    // save the edit itself rather than failing it.
+    if (error && userId && /last_edited/.test(error.message ?? '')) {
+      ;({ data, error } = await run(payload as Record<string, unknown>))
+    }
     if (error) throw error
     return data
+  },
+
+  // Permanent change history for one job (migration 215), newest first.
+  // Returns [] if the table doesn't exist yet so the ticket still loads.
+  async getEditLog(repairId: string) {
+    const { data, error } = await db('repair_edit_log')
+      .select('id, action, field, label, old_value, new_value, details, created_at, profiles!changed_by(full_name)')
+      .eq('repair_id', repairId)
+      .order('created_at', { ascending: false })
+      .limit(500)
+    if (error) return []
+    return data ?? []
+  },
+
+  // Stamp who is deleting just before the delete, so the job_deleted history
+  // row (written by a trigger) names them. Best-effort.
+  async stampEditor(id: string, userId: string) {
+    await db('repairs')
+      .update({ last_edited_by: userId, last_edited_at: new Date().toISOString() })
+      .eq('id', id)
+      .then(() => {}, () => {})
   },
 
   async updateStatus(id: string, newStatus: string, note: string, changedBy: string) {

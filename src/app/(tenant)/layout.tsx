@@ -1,5 +1,6 @@
 'use client'
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Sidebar } from '@/components/layout/sidebar'
 import { Topbar } from '@/components/layout/topbar'
 import { NotificationToasts } from '@/components/layout/notification-toasts'
@@ -29,6 +30,17 @@ function getImpersonationBusinessName(): string | null {
 export default function TenantLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
+
+  // Remember the collapsed sidebar between visits (desktop only).
+  useEffect(() => {
+    if (localStorage.getItem('sidebar-collapsed') === '1') setCollapsed(true)
+  }, [])
+  function toggleCollapsed() {
+    setCollapsed((c) => {
+      localStorage.setItem('sidebar-collapsed', c ? '0' : '1')
+      return !c
+    })
+  }
   const [impersonatingBusiness, setImpersonatingBusiness] = useState<string | null>(null)
 
   // Lock body scroll when mobile sidebar is open
@@ -282,10 +294,19 @@ export default function TenantLayout({ children }: { children: React.ReactNode }
   return (
     <Providers>
       <div className="app-shell flex h-screen overflow-hidden bg-background print:hidden" style={getBrandStyle(brandColor, brandMode)}>
-        <div className="hidden lg:flex">
+        <div className="relative hidden lg:flex">
           <Suspense fallback={null}>
             <Sidebar collapsed={collapsed} />
           </Suspense>
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="absolute -right-3 top-[76px] z-30 flex h-6 w-6 items-center justify-center rounded-full border border-outline-variant bg-surface text-on-surface-variant shadow-sm transition-colors hover:bg-primary hover:text-white"
+          >
+            {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
+          </button>
         </div>
 
         {sidebarOpen && (

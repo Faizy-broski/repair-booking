@@ -14,7 +14,7 @@ async function putHandler(req: NextRequest, ctx: RequestContext, repairId: strin
   const { data, error } = await validateBody(req, setLabelsSchema)
   if (error) return error
   try {
-    const result = await TicketLabelService.setRepairLabels(repairId, data.label_ids)
+    const result = await TicketLabelService.setRepairLabels(repairId, data.label_ids, ctx.auth.userId)
     return ok(result)
   } catch (err) {
     return serverError('Failed to update repair labels', err)

@@ -31,3 +31,15 @@ export function buildPaymentSplits(
 export function paymentSplitTotal(splits: PaymentSplit[]) {
   return splits.reduce((s, x) => s + x.amount, 0)
 }
+
+// One tender picked (just Cash or just Card) with its amount left blank means
+// "they paid it all that way". Without this the payment had no ledger row and
+// never showed in the till or reports.
+export function defaultSingleTender(splits: PaymentSplit[], paymentMethods: string[], due: number): PaymentSplit[] {
+  if (splits.length > 0 || due <= 0.005) return splits
+  const tenders = paymentMethods.filter((m) => m === 'cash' || m === 'card')
+  if (tenders.length === 1 && paymentMethods.length === 1) {
+    return [{ method: tenders[0] as PaymentSplit['method'], amount: Math.round(due * 100) / 100 }]
+  }
+  return splits
+}

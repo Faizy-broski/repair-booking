@@ -14,7 +14,7 @@ import { AsyncEmployeeSelect } from '@/components/shared/async-employee-select'
 import { toast } from 'sonner'
 import { SendDocumentActions } from '@/components/shared/send-document-actions'
 import { printRepairInvoiceById } from '@/components/repairs/receipt-print'
-import { buildPaymentSplits, paymentSplitTotal } from '@/lib/payment-splits'
+import { buildPaymentSplits, defaultSingleTender, paymentSplitTotal } from '@/lib/payment-splits'
 import { TASK_TYPE_OPTIONS, type RepairDetailsForm, type RepairLineItem } from '../_types'
 
 interface RepairCustomStatus { id: string; name: string; color: string }
@@ -410,6 +410,15 @@ export function RepairsTab() {
       }
     }
     setChargesError('')
+    // Money taken needs a method, or it never reaches the till/reports.
+    const depositNow = parseFloat(repairDetails.deposit_paid) || 0
+    if (!repairDetails.price_pending && depositNow > 0.005 && defaultSingleTender(buildPaymentSplits(
+      repairDetails.payment_methods, repairDetails.payment_amounts,
+      repairDetails.credit_apply_input, repairDetails.loyalty_apply_input, loyaltyRate
+    ), repairDetails.payment_methods, depositNow).length === 0) {
+      toast.error(`Choose how the customer paid the £${depositNow.toFixed(2)} (Cash, Card…).`)
+      return
+    }
     setConfirmingRepair(true)
     // Must open synchronously here, before any `await` below — otherwise the
     // browser's popup blocker silently swallows the print window once we're
@@ -421,10 +430,10 @@ export function RepairsTab() {
       // Tells the backend which tender(s) the deposit was paid with, so it can
       // record repair_payments row(s) — without this the printed receipt has
       // nothing to show on its "Payment Method" line even though one was picked.
-      const payment_splits = buildPaymentSplits(
+      const payment_splits = defaultSingleTender(buildPaymentSplits(
         repairDetails.payment_methods, repairDetails.payment_amounts,
         repairDetails.credit_apply_input, repairDetails.loyalty_apply_input, loyaltyRate
-      )
+      ), repairDetails.payment_methods, repairDetails.price_pending ? 0 : deposit)
       const payload = {
         branch_id: activeBranch.id,
         customer_id: pos.customer?.id ?? null,

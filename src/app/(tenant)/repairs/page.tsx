@@ -28,7 +28,7 @@ import { PatternLock } from '@/components/ui/pattern-lock'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { VehiclePicker, type VehicleValue } from '@/components/vehicles/vehicle-picker'
-import { buildPaymentSplits, paymentSplitTotal } from '@/lib/payment-splits'
+import { buildPaymentSplits, defaultSingleTender, paymentSplitTotal } from '@/lib/payment-splits'
 import { PageHeader } from '@/components/shared/page-header'
 import { SegmentedControl } from '@/components/shared/ui-kit'
 import { repairStatusChip } from '@/components/repairs/repair-status-chip'
@@ -174,6 +174,17 @@ interface RepairLineItem {
    * anything picked from or typed into "Search inventory parts…", which
    * keeps today's behaviour of becoming a trackable part. */
   is_extra?: boolean
+  /** Edit mode: the saved repair_items.id this line was loaded from. Lines
+   * without it are new and get added (with stock) on save. */
+  existing_id?: string
+}
+
+// ISO timestamp -> local "YYYY-MM-DDTHH:mm" for <input type="datetime-local">.
+function isoToDatetimeLocal(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
 // "Now" in the shape <input type="datetime-local"> expects (local time,
@@ -390,6 +401,19 @@ export default function RepairsPage() {
   }, [searchParams, pathname, router])
   // Modal state
   const [modalOpen, setModalOpen] = useState(false)
+  // Set when the Add Job Sheet form is opened to EDIT an existing job (same
+  // form, pre-filled). Holds what was saved so the save can diff against it.
+  const [editingJob, setEditingJob] = useState<{
+    id: string
+    jobNumber: string
+    priorDeposit: number
+    status: string
+    customFields: Record<string, unknown>
+    customerId: string | null
+    paidWithCreditOrPoints: boolean
+    items: { id: string; qty: number; unit_price: number; unit_cost: number; discount_type: 'fixed' | 'percent'; discount_value: number }[]
+  } | null>(null)
+  const [loadingEditId, setLoadingEditId] = useState<string | null>(null)
   const [modalStep, setModalStep] = useState<1 | 2>(1)
   const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer | null>(null)
   const [newCust, setNewCust] = useState(EMPTY_NEW_CUST)
@@ -434,6 +458,7 @@ export default function RepairsPage() {
   // going through the inventory search box (for anything not already stocked
   // and not one of the preset chips above it).
   const [showCustomExtra, setShowCustomExtra] = useState(false)
+  const partInputRef = useRef<HTMLInputElement>(null)
   const [customExtraName, setCustomExtraName] = useState('')
   const [customExtraPrice, setCustomExtraPrice] = useState('')
   const [customExtraTyreSize, setCustomExtraTyreSize] = useState('')
@@ -834,8 +859,11 @@ export default function RepairsPage() {
     // Tyre jobs use scheduled_start/scheduled_end (dispatch slot) instead of a
     // generic due date, so it isn't collected/required for that vertical.
     if (!isTyreShop) {
+      // Only a NEWLY chosen date must not be in the past — an older job keeps
+      // its original due date, otherwise past jobs could never be edited.
+      const originalDue = ((editRepair.custom_fields as any)?.due_date ?? '').slice(0, 10)
       if (!editData.due_date) errs.due_date = 'Due date is required.'
-      else if (editData.due_date < new Date().toISOString().split('T')[0]) errs.due_date = 'Due date cannot be in the past.'
+      else if (editData.due_date !== originalDue && editData.due_date < new Date().toISOString().split('T')[0]) errs.due_date = 'Due date cannot be in the past.'
     }
     const costVal = parseFloat(editData.estimated_cost)
     if (editData.estimated_cost.trim() === '' || isNaN(costVal) || costVal < 0)
@@ -843,6 +871,8 @@ export default function RepairsPage() {
     const depositVal = parseFloat(editData.deposit_paid)
     if (editData.deposit_paid.trim() === '' || isNaN(depositVal) || depositVal < 0)
       errs.deposit_paid = 'Deposit is required and must be a valid amount.'
+    else if (depositVal < (editRepair.deposit_paid ?? 0) - 0.005)
+      errs.deposit_paid = `£${(editRepair.deposit_paid ?? 0).toFixed(2)} is already paid and can't be lowered here. To give money back, mark the job Refunded.`
     if (isTyreShop && editData.outsourced && !editData.outsourced_phone.trim())
       errs.outsourced_phone = 'Enter the phone number of who this job is outsourced to.'
     if (Object.keys(errs).length > 0) { setEditErrors(errs); return }
@@ -905,6 +935,7 @@ export default function RepairsPage() {
   }
 
   function openModal() {
+    setEditingJob(null)
     setModalStep(1)
     setSelectedCustomer(null)
     setNewCust(EMPTY_NEW_CUST)
@@ -938,6 +969,109 @@ export default function RepairsPage() {
         .catch(() => {})
     }
   }
+
+  // Open the SAME form used to book a job, pre-filled with everything saved
+  // on it, so any detail can be changed after booking.
+  async function openEditFull(r: Pick<RepairRow, 'id'>) {
+    setLoadingEditId(r.id)
+    try {
+      const res = await fetch(`/api/repairs/${r.id}`)
+      const j = await res.json()
+      const d = j.data
+      if (!res.ok || !d) throw new Error(j?.error?.message ?? 'Could not load this job')
+      openModal()
+      const cf = (d.custom_fields ?? {}) as Record<string, any>
+      const items = (d.repair_items ?? []) as any[]
+      const parts: RepairLineItem[] = items.map((it) => ({
+        tempId: it.id,
+        existing_id: it.id,
+        product_id: it.product_id ?? null,
+        variant_id: it.variant_id ?? null,
+        name: it.name,
+        qty: Number(it.quantity) || 1,
+        unit_price: Number(it.unit_price) || 0,
+        unit_cost: Number(it.unit_cost) || 0,
+        max_stock: null,
+        discount_type: (it.discount_type ?? 'fixed') as 'fixed' | 'percent',
+        discount_value: Number(it.discount_value ?? it.discount_amount ?? 0) || 0,
+        is_extra: !it.product_id,
+      }))
+      const partsNet = parts.reduce((sum, p) => sum + lineNetTotal(p.qty, p.unit_price, p.discount_type, p.discount_value), 0)
+      const est = Number(d.estimated_cost ?? 0)
+      const discVal = Number(d.discount_value ?? 0)
+
+      if (d.customers && d.customer_id) {
+        const c = { id: d.customer_id, ...d.customers } as SelectedCustomer
+        setSelectedCustomer(c)
+        setNewCust({
+          first_name: [c.first_name, c.last_name].filter(Boolean).join(' '),
+          last_name: '',
+          business_name: c.business_name ?? '',
+          email: c.email ?? '',
+          phone: c.phone ?? '',
+          address: c.address ?? '',
+        })
+      }
+      if (d.vehicles && d.vehicle_id) setSelectedVehicle({ id: d.vehicle_id, ...d.vehicles })
+      setRepairParts(parts)
+      setShowDiscount(discVal > 0)
+      if (cf.item_attributes) setItemAttributes(cf.item_attributes as Record<string, string>)
+      setJobData({
+        ...EMPTY_JOB,
+        device_type: d.device_type ?? '',
+        device_brand: d.device_brand ?? '',
+        device_model: d.device_model ?? '',
+        imei: d.serial_number ?? cf.imei ?? '',
+        faults: String(d.issue ?? '').split(/,\s*/).map((x: string) => x.trim()).filter(Boolean),
+        job_fee: d.estimated_cost != null ? Math.max(0, est - partsNet).toFixed(2) : '',
+        estimated_cost: d.estimated_cost != null ? String(d.estimated_cost) : '',
+        deposit_paid: String(d.deposit_paid ?? 0),
+        due_date: String(cf.due_date ?? '').slice(0, 10),
+        customer_note: cf.customer_note ?? '',
+        staff_note: cf.staff_note ?? '',
+        status: d.status ?? '',
+        assigned_to: d.assigned_to ?? '',
+        outsourced: !!cf.outsourced,
+        outsourced_phone: cf.outsourced_phone ?? '',
+        lab_fee: Number(d.lab_fee) > 0 ? String(d.lab_fee) : '',
+        location_notes: d.location_notes ?? '',
+        scheduled_start: isoToDatetimeLocal(d.scheduled_start),
+        scheduled_end: isoToDatetimeLocal(d.scheduled_end),
+        lock_type: (d.lock_type ?? '') as '' | 'passcode' | 'pattern',
+        passcode: d.passcode ?? '',
+        price_pending: !!cf.price_pending,
+        discount_type: (d.discount_type ?? 'fixed') as 'fixed' | 'percent',
+        discount_value: discVal > 0 ? String(discVal) : '',
+      })
+      setEditingJob({
+        id: d.id,
+        jobNumber: d.job_number,
+        priorDeposit: Number(d.deposit_paid ?? 0),
+        status: d.status ?? '',
+        customFields: cf,
+        customerId: d.customer_id ?? null,
+        paidWithCreditOrPoints: Array.isArray(d.payment_splits)
+          && d.payment_splits.some((x: { method?: string }) => x?.method === 'store_credit' || x?.method === 'loyalty_points'),
+        items: parts.map((p) => ({ id: p.existing_id!, qty: p.qty, unit_price: p.unit_price, unit_cost: p.unit_cost, discount_type: p.discount_type, discount_value: p.discount_value })),
+      })
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setLoadingEditId(null)
+    }
+  }
+
+  // Open the edit form if ?edit=<repairId> is in the URL (the job page's Edit button)
+  useEffect(() => {
+    const editId = searchParams.get('edit')
+    if (editId) {
+      openEditFull({ id: editId })
+      const newParams = new URLSearchParams(searchParams.toString())
+      newParams.delete('edit')
+      router.replace(`${pathname}?${newParams.toString()}`)
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, pathname, router])
 
   // Open modal if ?new=true is in the URL
   useEffect(() => {
@@ -1292,11 +1426,12 @@ export default function RepairsPage() {
     setDeviceError('')
     if (isTyreShop && (jobData.scheduled_start || jobData.scheduled_end)) {
       const now = nowForDatetimeLocal()
-      if (jobData.scheduled_start && jobData.scheduled_start < now) {
+      // Editing an older job: its saved dispatch slot may already be in the past.
+      if (!editingJob && jobData.scheduled_start && jobData.scheduled_start < now) {
         setDispatchError('Dispatch start cannot be in the past.')
         return
       }
-      if (jobData.scheduled_end && jobData.scheduled_end < now) {
+      if (!editingJob && jobData.scheduled_end && jobData.scheduled_end < now) {
         setDispatchError('Dispatch end cannot be in the past.')
         return
       }
@@ -1323,9 +1458,23 @@ export default function RepairsPage() {
     setOutsourcedPhoneError('')
 
     const depositVal = parseFloat(jobData.deposit_paid) || 0
-    const splits = buildPaymentSplits(jobData.payment_methods, jobData.payment_amounts, jobData.credit_apply_input, jobData.loyalty_apply_input, loyaltyRate)
-    if (splits.length > 0 && Math.abs(paymentSplitTotal(splits) - depositVal) >= 0.01) {
-      setPaymentSplitError(`Payment split amounts (£${paymentSplitTotal(splits).toFixed(2)}) must add up to the deposit (£${depositVal.toFixed(2)}).`)
+    // Editing: money already taken is in the payment ledger and can't be
+    // reduced here (that's a Refund); only the NEW amount needs a method.
+    if (editingJob && depositVal < editingJob.priorDeposit - 0.005) {
+      setPaymentSplitError(`£${editingJob.priorDeposit.toFixed(2)} is already paid and can't be lowered here. To give money back, mark the job Refunded.`)
+      return
+    }
+    const paymentDueNow = editingJob ? Math.max(0, depositVal - editingJob.priorDeposit) : depositVal
+    const splits = defaultSingleTender(
+      buildPaymentSplits(jobData.payment_methods, jobData.payment_amounts, jobData.credit_apply_input, jobData.loyalty_apply_input, loyaltyRate),
+      jobData.payment_methods, paymentDueNow,
+    )
+    if (!jobData.price_pending && paymentDueNow > 0.005 && splits.length === 0) {
+      setPaymentSplitError(`Choose how the customer paid the £${paymentDueNow.toFixed(2)} (Cash, Card…) so it shows in the till and reports.`)
+      return
+    }
+    if (splits.length > 0 && Math.abs(paymentSplitTotal(splits) - paymentDueNow) >= 0.01) {
+      setPaymentSplitError(`Payment split amounts (£${paymentSplitTotal(splits).toFixed(2)}) must add up to the ${editingJob ? 'new payment' : 'deposit'} (£${paymentDueNow.toFixed(2)}).`)
       return
     }
     setPaymentSplitError('')
@@ -1401,6 +1550,20 @@ export default function RepairsPage() {
     const jobFeeVal = parseFloat(jobData.job_fee) || 0
     const discountValueVal = parseFloat(jobData.discount_value) || 0
     const { discountAmount } = computeJobTotal(jobFeeVal, repairParts, jobData.discount_type, discountValueVal)
+
+    if (editingJob) {
+      const newTotal = Math.max(0, total - discountAmount)
+      if (!jobData.price_pending && deposit - newTotal > 0.005 && !window.confirm(
+        `The customer has paid £${deposit.toFixed(2)}, but the new total is £${newTotal.toFixed(2)}. ` +
+        `You'll owe them £${(deposit - newTotal).toFixed(2)}. Save anyway?`
+      )) {
+        setSubmitting(false)
+        return
+      }
+      await saveEditedJob({ customerId, vehicleId, assignedTo, total, deposit, faultText, discountValueVal, discountAmount, splits })
+      setSubmitting(false)
+      return
+    }
 
     const res = await fetch('/api/repairs', {
       method: 'POST',
@@ -1484,6 +1647,162 @@ export default function RepairsPage() {
       toast.error(errMsg)
     }
     setSubmitting(false)
+  }
+
+  // Edit mode save: parts first (stock moves per line via the parts endpoints,
+  // never billed separately — the form's total is the price), then one PATCH
+  // with every field. The server logs each change to the job's history.
+  async function saveEditedJob(v: {
+    customerId: string | null; vehicleId: string | null; assignedTo: string | null
+    total: number; deposit: number; faultText: string
+    discountValueVal: number; discountAmount: number
+    splits: ReturnType<typeof buildPaymentSplits>
+  }) {
+    if (!editingJob) return
+    const job = editingJob
+    const errorOf = async (res: Response, fallback: string) => {
+      const j = await res.json().catch(() => ({}))
+      return typeof j.error === 'string' ? j.error : (j.error?.message ?? fallback)
+    }
+
+    // Checks the server would also make, done first so nothing is half-saved.
+    if (v.customerId !== job.customerId && job.paidWithCreditOrPoints) {
+      toast.error("This job was paid with store credit or loyalty points, so its customer can't be changed.")
+      return
+    }
+    if (String(job.status).toLowerCase().trim() === 'refunded' && v.deposit > job.priorDeposit + 0.005) {
+      toast.error('This job was refunded. Take new payments on a new job.')
+      return
+    }
+
+    // ── Parts diff ──
+    // Removed line            → DELETE (stock + cost layer go back)
+    // Quantity changed        → DELETE + POST (stock moves for the real qty)
+    // Price/discount/cost only → PATCH in place (no stock movement)
+    // New line                → POST (stock taken, FIFO cost frozen)
+    // Never billed separately: the form's total is saved in the PATCH below.
+    const original = new Map(job.items.map((i) => [i.id, i]))
+    const kept = new Set<string>()
+    const toRemove: string[] = []
+    const toAdd: RepairLineItem[] = []
+    const toUpdate: RepairLineItem[] = []
+    for (const p of repairParts) {
+      if (!p.existing_id) { toAdd.push(p); continue }
+      const o = original.get(p.existing_id)
+      if (!o) { toAdd.push({ ...p, existing_id: undefined }); continue }
+      kept.add(p.existing_id)
+      if (o.qty !== p.qty) { toRemove.push(p.existing_id); toAdd.push(p); continue }
+      if (o.unit_price !== p.unit_price || o.discount_type !== p.discount_type
+          || o.discount_value !== p.discount_value || o.unit_cost !== p.unit_cost) toUpdate.push(p)
+    }
+    for (const id of original.keys()) if (!kept.has(id)) toRemove.push(id)
+
+    let partsChanged = false
+    // A step failed after earlier ones were saved: reload the job so the form
+    // shows what is really on it now, instead of re-sending stale changes.
+    const failAfterPartial = async (msg: string) => {
+      toast.error(msg)
+      if (partsChanged) {
+        queryClient.invalidateQueries({ queryKey: repairsBaseKey })
+        queryClient.invalidateQueries({ queryKey: ['repair-detail', job.id] })
+        await openEditFull({ id: job.id })
+        toast.message('Some part changes were saved. The form now shows the job as it is.')
+      }
+    }
+
+    for (const p of toUpdate) {
+      const res = await fetch(`/api/repairs/${job.id}/parts/${p.existing_id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ unit_price: p.unit_price, discount_type: p.discount_type, discount_value: p.discount_value, unit_cost: p.unit_cost }),
+      })
+      if (!res.ok) { await failAfterPartial(await errorOf(res, `Failed to update ${p.name}.`)); return }
+      partsChanged = true
+    }
+    for (const itemId of toRemove) {
+      const res = await fetch(`/api/repairs/${job.id}/parts/${itemId}?remove_from_bill=false`, { method: 'DELETE' })
+      if (!res.ok) { await failAfterPartial(await errorOf(res, 'Failed to remove a part.')); return }
+      partsChanged = true
+    }
+    for (const p of toAdd) {
+      const res = await fetch(`/api/repairs/${job.id}/parts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          product_id: p.product_id,
+          variant_id: p.variant_id,
+          name: p.name,
+          quantity: p.qty,
+          unit_price: p.unit_price,
+          discount_type: p.discount_type,
+          discount_value: p.discount_value,
+          add_to_bill: false,
+          // Only used for lines without stock; stocked parts take FIFO cost.
+          unit_cost: p.product_id ? null : p.unit_cost,
+        }),
+      })
+      if (!res.ok) { await failAfterPartial(await errorOf(res, `Failed to add ${p.name}.`)); return }
+      partsChanged = true
+    }
+
+    // ── Job fields ──
+    const cf = job.customFields
+    const res = await fetch(`/api/repairs/${job.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer_id: v.customerId,
+        issue: v.faultText,
+        device_type: isTyreShop ? null : (jobData.device_type || null),
+        device_brand: isTyreShop ? null : (jobData.device_brand || null),
+        device_model: isTyreShop ? null : (jobData.device_model || jobData.device_name || null),
+        serial_number: jobData.imei || null,
+        ...(isTyreShop ? {
+          vehicle_id: v.vehicleId,
+          location_notes: jobData.location_notes || null,
+          scheduled_start: jobData.scheduled_start ? new Date(jobData.scheduled_start).toISOString() : null,
+          scheduled_end: jobData.scheduled_end ? new Date(jobData.scheduled_end).toISOString() : null,
+        } : {}),
+        estimated_cost: v.total || null,
+        deposit_paid: v.deposit,
+        discount_type: jobData.discount_type,
+        discount_value: v.discountValueVal,
+        discount_amount: v.discountAmount,
+        assigned_to: v.assignedTo,
+        lab_fee: parseFloat(jobData.lab_fee) || 0,
+        ...(jobData.status && jobData.status !== job.status ? { status: jobData.status } : {}),
+        lock_type: jobData.lock_type || null,
+        passcode: jobData.passcode.trim() || null,
+        store_credit_applied: jobData.payment_methods.includes('store_credit') ? (parseFloat(jobData.credit_apply_input) || 0) : undefined,
+        loyalty_points_applied: jobData.payment_methods.includes('loyalty_points') ? (parseInt(jobData.loyalty_apply_input) || 0) : undefined,
+        payment_splits: v.splits,
+        custom_fields: {
+          ...cf,
+          imei: jobData.imei || null,
+          due_date: jobData.due_date || null,
+          customer_note: jobData.customer_note || null,
+          staff_note: jobData.staff_note || null,
+          ...(isTyreShop ? { outsourced: jobData.outsourced || undefined, outsourced_phone: jobData.outsourced ? jobData.outsourced_phone.trim() : null } : {}),
+          price_pending: jobData.price_pending || undefined,
+          payment_method: jobData.payment_methods.length === 1 ? jobData.payment_methods[0] : jobData.payment_methods.length > 1 ? 'split' : (cf.payment_method ?? null),
+          ...(isRetail && Object.keys(itemAttributes).length > 0 ? { item_attributes: itemAttributes } : {}),
+        },
+      }),
+    })
+    if (!res.ok) { await failAfterPartial(await errorOf(res, 'Failed to save changes.')); return }
+
+    const j = await res.json().catch(() => ({}))
+    if (j.data?.credit_apply_warning) toast.error(j.data.credit_apply_warning)
+    toast.success(`Job ${job.jobNumber} updated.`)
+    setModalOpen(false)
+    setEditingJob(null)
+    queryClient.invalidateQueries({ queryKey: repairsBaseKey })
+    queryClient.invalidateQueries({ queryKey: ['repair-detail', job.id] })
+    invalidateStats()
+    if (partsChanged) {
+      queryClient.invalidateQueries({ queryKey: ['inventory-stats'] })
+      queryClient.invalidateQueries({ queryKey: ['inventory'] })
+    }
   }
 
   // ── Inline Creators for Device Catalogue (Optimistic / Fire-and-forget) ──
@@ -1899,10 +2218,18 @@ export default function RepairsPage() {
                 align="start"
                 onClick={(e) => e.stopPropagation()}
               >
-                <DropdownMenu.Item className={item} onSelect={() => handlePaymentStatusChange(r.id, 'Unpaid', total, paid)}>
+                {/* Money already taken lives in repair_payments (register,
+                    ledger, reports) — dropping it to Unpaid would orphan those
+                    rows, so once anything is paid, giving it back is a Refund. */}
+                <DropdownMenu.Item
+                  className={`${item} ${paid > 0 ? 'cursor-not-allowed opacity-40' : ''}`}
+                  disabled={paid > 0}
+                  title={paid > 0 ? 'Already paid — use Refund to give money back' : undefined}
+                  onSelect={() => handlePaymentStatusChange(r.id, 'Unpaid', total, paid)}
+                >
                   Unpaid
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className={item} onSelect={() => openEdit(r)}>
+                <DropdownMenu.Item className={item} onSelect={() => openEditFull(r)}>
                   Partial
                 </DropdownMenu.Item>
                 <DropdownMenu.Sub>
@@ -1953,7 +2280,7 @@ export default function RepairsPage() {
         const r = row.original
         return (
           <ActionsMenu
-            onEdit={() => openEdit(r)}
+            onEdit={() => openEditFull(r)}
             onSlip={() => setSlipRepair(r)}
             onInvoice={() => handleOpenInvoice(r)}
             onOpen={() => prefetchInvoice(r.id)}
@@ -2247,7 +2574,7 @@ export default function RepairsPage() {
       />
 
       {/* ── 2-Step New Repair Modal ── */}
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Add Job Sheet" size="2xl">
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingJob ? `Edit Job Sheet — ${editingJob.jobNumber}` : 'Add Job Sheet'} size="2xl">
         {/* Step indicator */}
         <div className="mb-5 flex items-center gap-2">
           {[1, 2].map((s) => (
@@ -2876,6 +3203,7 @@ export default function RepairsPage() {
                         value={partQuery}
                         onChange={(e) => { setPartQuery(e.target.value); searchParts(e.target.value) }}
                         onFocus={() => { if (partResults.length > 0 || partQuery.trim()) setShowPartDrop(true) }}
+                        ref={partInputRef}
                         placeholder="Search inventory parts…"
                         className={`${inp} pl-7`}
                         disabled={isTyreShop ? !selectedVehicle : !jobData.device_model}
@@ -2884,6 +3212,17 @@ export default function RepairsPage() {
                         <div className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 animate-spin rounded-full border-2 border-outline border-t-transparent" />
                       )}
                     </div>
+                    {!isTyreShop && (
+                      <button
+                        type="button"
+                        onClick={() => partInputRef.current?.focus()}
+                        disabled={!jobData.device_model}
+                        title="Search for a part below, or type a new name to add it"
+                        className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-white hover:bg-primary/90 disabled:opacity-40 transition-colors"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Part
+                      </button>
+                    )}
                     {isTyreShop && (
                       <button
                         type="button"
@@ -3292,8 +3631,11 @@ export default function RepairsPage() {
                     <label className={lbl}>Deposit</label>
                     <div className="relative">
                       <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-outline">£</span>
-                      <input type="number" step="0.01" min="0" disabled={pricePending} value={jobData.deposit_paid} onChange={(e) => setJobData((p) => ({ ...p, deposit_paid: e.target.value }))} placeholder={pricePending ? 'TBD' : '0.00'} className={`${inp} pl-6 ${pricePending ? 'opacity-40 cursor-not-allowed' : ''}`} />
+                      <input type="number" step="0.01" min={editingJob ? editingJob.priorDeposit : 0} disabled={pricePending} value={jobData.deposit_paid} onChange={(e) => setJobData((p) => ({ ...p, deposit_paid: e.target.value }))} placeholder={pricePending ? 'TBD' : '0.00'} className={`${inp} pl-6 ${pricePending ? 'opacity-40 cursor-not-allowed' : ''}`} />
                     </div>
+                    {editingJob && editingJob.priorDeposit > 0 && (
+                      <p className="mt-1 text-[11px] text-outline">£{editingJob.priorDeposit.toFixed(2)} already paid. Raise it to take a new payment.</p>
+                    )}
                   </div>
                   <div>
                     <label className={lbl}>Remaining</label>
@@ -3540,6 +3882,27 @@ export default function RepairsPage() {
                   )}
                 </div>
 
+                {/* Lab / 3rd-party fee — device shops, edit mode (it used to be set
+                    from the old Edit Job Sheet). Never billed to the customer. */}
+                {!isTyreShop && editingJob && (
+                  <div className="min-w-[200px]">
+                    <label className={lbl}>Lab / 3rd-Party Fee</label>
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-outline">£</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={jobData.lab_fee}
+                        onChange={(e) => setJobData((p) => ({ ...p, lab_fee: e.target.value }))}
+                        placeholder="0.00"
+                        className={`${inp} pl-6`}
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] text-outline">Paid to an outside lab. Reduces profit; not on the customer&apos;s bill.</p>
+                  </div>
+                )}
+
                 {/* Outsourced — tyre jobs sent to an outside fitter */}
                 {isTyreShop && (
                   <div className="min-w-[240px] flex-1">
@@ -3688,7 +4051,7 @@ export default function RepairsPage() {
                       || (!jobData.price_pending && (!jobData.estimated_cost.trim() || isNaN(parseFloat(jobData.estimated_cost)) || parseFloat(jobData.estimated_cost) < 0))
                     }
                   >
-                    Create Job
+                    {editingJob ? 'Save Changes' : 'Create Job'}
                   </Button>
                 </div>
                 </div>
