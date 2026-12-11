@@ -56,7 +56,7 @@ export const InvoiceController = {
   async getById(request: NextRequest, ctx: RequestContext, id: string) {
     const branchId = ctx.auth.branchId ?? null
     try {
-      const invoice = await InvoiceService.getById(id, branchId)
+      const invoice = await InvoiceService.getById(id, branchId, ctx.businessId)
       if (!invoice) return notFound('Invoice not found')
       return ok(invoice)
     } catch (err) {
@@ -186,7 +186,7 @@ export const InvoiceController = {
       // ?copy=1 → just the shareable PDF link (for "Copy link"), no phone needed
       const copyOnly = request.nextUrl.searchParams.has('copy')
       const branchId = ctx.auth.branchId ?? null
-      const invoice = await InvoiceService.getById(id, branchId)
+      const invoice = await InvoiceService.getById(id, branchId, ctx.businessId)
       if (!invoice) return notFound('Invoice not found')
       const customerPhone = (invoice as any).customers?.phone as string | null
       if (!copyOnly && !customerPhone) return badRequest('This customer has no phone number on file.')
@@ -219,7 +219,7 @@ export const InvoiceController = {
 
   async sendEmail(_request: NextRequest, ctx: RequestContext, id: string) {
     try {
-      const invoice = await InvoiceService.getById(id, ctx.auth.branchId ?? null) as any
+      const invoice = await InvoiceService.getById(id, ctx.auth.branchId ?? null, ctx.businessId) as any
       if (!invoice) return notFound('Invoice not found')
       const customer = invoice.customers
       if (!customer?.email) return badRequest('This customer has no email address on file.')

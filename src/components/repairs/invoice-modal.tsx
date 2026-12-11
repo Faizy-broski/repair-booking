@@ -165,37 +165,39 @@ export function RepairInvoiceModal({ open, onClose, repair, justCreated }: Props
         )}
       </div>
 
-      <div className="mt-4 flex justify-between items-center gap-3 border-t border-outline-variant pt-4">
-        <div className="flex flex-nowrap gap-2 overflow-x-auto">
-          <Button variant="outline" className="whitespace-nowrap shrink-0" onClick={onClose}>Close</Button>
+      {/* Footer: Close | send to customer | open / print. Wraps instead of scrolling. */}
+      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-outline-variant pt-4">
+        <Button variant="ghost" className="whitespace-nowrap" onClick={onClose}>Close</Button>
+
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {ready && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="hidden text-xs font-medium text-on-surface-variant sm:inline">Send:</span>
+              <SendDocumentActions
+                whatsappUrl={`/api/repairs/${repair.id}/whatsapp-link`}
+                emailUrl={`/api/repairs/${repair.id}/send-invoice-email`}
+                phone={repair.customers?.phone}
+                email={repair.customers?.email}
+              />
+            </div>
+          )}
+
+          {ready && <span className="mx-1 hidden h-6 w-px bg-outline-variant sm:block" aria-hidden />}
+
           {!isThermal && pdfUrl && (
-            <Button
-              className="whitespace-nowrap shrink-0 bg-primary text-white hover:bg-primary/90"
-              onClick={() => window.open(pdfUrl)}
-            >
+            <Button variant="outline" className="whitespace-nowrap" onClick={() => window.open(pdfUrl)}>
               <FileText className="h-4 w-4 mr-2" />
               Open PDF
             </Button>
           )}
           {isThermal && data && (
-            <Button
-              className="whitespace-nowrap shrink-0 bg-primary text-white hover:bg-primary/90"
-              onClick={() => previewReceiptHtml(data)}
-            >
+            <Button variant="outline" className="whitespace-nowrap" onClick={() => previewReceiptHtml(data)}>
               <FileText className="h-4 w-4 mr-2" />
               Open
             </Button>
           )}
           {ready && (
-            <SendDocumentActions
-              whatsappUrl={`/api/repairs/${repair.id}/whatsapp-link`}
-              emailUrl={`/api/repairs/${repair.id}/send-invoice-email`}
-              phone={repair.customers?.phone}
-              email={repair.customers?.email}
-            />
-          )}
-          {ready && (
-            <Button className="whitespace-nowrap shrink-0" onClick={handlePrint}>
+            <Button className="whitespace-nowrap" onClick={handlePrint}>
               <Printer className="h-4 w-4 mr-2" />
               Print
             </Button>

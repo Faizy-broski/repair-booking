@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
 import { toast } from 'sonner'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
+import { ImageUpload } from '@/components/ui/image-upload'
 import { useAuthStore } from '@/store/auth.store'
 import { UnderlineTabs, EmptyState as KitEmptyState } from '@/components/shared/ui-kit'
 
@@ -25,6 +26,8 @@ interface CustomerDetail {
   email: string | null
   phone: string | null
   address: string | null
+  business_name?: string | null
+  custom_fields?: Record<string, unknown> | null
   created_at: string
   repairs: {
     id: string
@@ -137,6 +140,11 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
   const [savingVehicle, setSavingVehicle] = useState(false)
   const [confirmDeleteVehicle, setConfirmDeleteVehicle] = useState<string | null>(null)
   const [isDeletingVehicle, setIsDeletingVehicle] = useState(false)
+
+  // Edit customer (details + photo)
+  const [editOpen, setEditOpen] = useState(false)
+  const [savingCustomer, setSavingCustomer] = useState(false)
+  const [custForm, setCustForm] = useState({ first_name: '', last_name: '', business_name: '', email: '', phone: '', address: '', photo_url: '' })
 
   // Store Credits
   const [addCreditModal, setAddCreditModal] = useState(false)
@@ -333,6 +341,57 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
     }
   }
 
+  function openEditCustomer() {
+    if (!customer) return
+    setCustForm({
+      first_name: customer.first_name ?? '',
+      last_name: customer.last_name ?? '',
+      business_name: customer.business_name ?? '',
+      email: customer.email ?? '',
+      phone: customer.phone ?? '',
+      address: customer.address ?? '',
+      photo_url: String(customer.custom_fields?.photo_url ?? ''),
+    })
+    setEditOpen(true)
+  }
+
+  async function saveCustomer() {
+    if (!customer || !custForm.first_name.trim()) return
+    const email = custForm.email.trim()
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error('Enter a valid email address.')
+      return
+    }
+    setSavingCustomer(true)
+    try {
+      const res = await fetch(`/api/customers/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          first_name: custForm.first_name.trim(),
+          last_name: custForm.last_name.trim() || null,
+          business_name: custForm.business_name.trim() || null,
+          email: email || null,
+          phone: custForm.phone.trim() || null,
+          address: custForm.address.trim() || null,
+          // Keep every other custom field; only the photo changes here.
+          custom_fields: { ...(customer.custom_fields ?? {}), photo_url: custForm.photo_url || null },
+        }),
+      })
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}))
+        toast.error(typeof j.error === 'string' ? j.error : (j.error?.message ?? 'Failed to save customer.'))
+        return
+      }
+      toast.success('Customer updated.')
+      setEditOpen(false)
+      queryClient.invalidateQueries({ queryKey: ['customer-detail', id] })
+      queryClient.invalidateQueries({ queryKey: ['customers'] })
+    } finally {
+      setSavingCustomer(false)
+    }
+  }
+
   async function saveAsset() {
     setSavingAsset(true)
     const { editing } = assetModal
@@ -479,15 +538,26 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             <Button variant="outline" size="icon" onClick={() => router.back()} className="h-9 w-9 shrink-0 rounded-full text-on-surface-variant hover:text-on-surface">
               <ArrowLeft className="h-4 w-4" strokeWidth={2.5} />
             </Button>
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-              <User className="h-5 w-5" />
-            </div>
+            <button
+              type="button"
+              onClick={openEditCustomer}
+              title="Edit customer / photo"
+              className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-primary ring-offset-2 transition hover:ring-2 hover:ring-primary/40"
+            >
+              {customer.custom_fields?.photo_url
+                ? <img src={String(customer.custom_fields.photo_url)} alt="" className="h-full w-full object-cover" />
+                : <User className="h-5 w-5" />}
+            </button>
             <div className="min-w-0">
               <h1 className="text-2xl font-semibold tracking-tight text-on-surface">
                 {customer.first_name} {customer.last_name ?? ''}
               </h1>
               <p className="mt-1 text-sm text-on-surface-variant">Customer since {new Date(customer.created_at).toLocaleDateString()}</p>
             </div>
+            <Button variant="outline" size="sm" onClick={openEditCustomer} className="shrink-0">
+              <Pencil className="h-4 w-4" />
+              Edit
+            </Button>
           </div>
           <div className="text-right">
             <p className="text-sm text-on-surface-variant">Total spend</p>
@@ -1034,6 +1104,36 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
           <Input label="Color" value={assetForm.color} onChange={(e) => setAssetForm((f) => ({ ...f, color: e.target.value }))} />
           <Button className="w-full" onClick={saveAsset} loading={savingAsset} disabled={!assetForm.name.trim()}>
             Save Device
+          </Button>
+        </div>
+      </Modal>
+
+      {/* Edit customer modal */}
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Edit Customer">
+        <div className="space-y-3">
+          <div className="flex items-center gap-3">
+            <ImageUpload
+              value={custForm.photo_url}
+              onChange={(url) => setCustForm((f) => ({ ...f, photo_url: url }))}
+              size="lg"
+            />
+            <div>
+              <p className="text-sm font-medium text-on-surface">Photo</p>
+              <p className="text-xs text-on-surface-variant">Upload, take a picture, or paste a link.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Input label="First name *" value={custForm.first_name} onChange={(e) => setCustForm((f) => ({ ...f, first_name: e.target.value }))} />
+            <Input label="Last name" value={custForm.last_name} onChange={(e) => setCustForm((f) => ({ ...f, last_name: e.target.value }))} />
+          </div>
+          <Input label="Business name" value={custForm.business_name} onChange={(e) => setCustForm((f) => ({ ...f, business_name: e.target.value }))} />
+          <div className="grid grid-cols-2 gap-2">
+            <Input label="Phone" value={custForm.phone} onChange={(e) => setCustForm((f) => ({ ...f, phone: e.target.value }))} />
+            <Input label="Email" type="email" value={custForm.email} onChange={(e) => setCustForm((f) => ({ ...f, email: e.target.value }))} />
+          </div>
+          <Input label="Address" value={custForm.address} onChange={(e) => setCustForm((f) => ({ ...f, address: e.target.value }))} />
+          <Button className="w-full" onClick={saveCustomer} loading={savingCustomer} disabled={!custForm.first_name.trim()}>
+            Save Customer
           </Button>
         </div>
       </Modal>

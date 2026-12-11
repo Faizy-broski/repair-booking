@@ -22,13 +22,19 @@ export const InvoiceService = {
     return { data, count }
   },
 
-  async getById(id: string, branchId: string) {
-    const { data, error } = await adminSupabase
+  // branchId is null for owners/admins with no fixed branch: they may see any
+  // invoice in their business. (Filtering on a null branch used to crash with
+  // 'invalid input syntax for type uuid: "null"', breaking invoice email,
+  // WhatsApp link and view for those users.) Returns null when not found.
+  async getById(id: string, branchId: string | null, businessId?: string | null) {
+    let query = adminSupabase
       .from('invoices')
-      .select('*, customers(*), branches(name,address,phone,email)')
+      .select('*, customers(*), branches!inner(name,address,phone,email,business_id)')
       .eq('id', id)
-      .eq('branch_id', branchId)
-      .single()
+    if (branchId) query = query.eq('branch_id', branchId)
+    else if (businessId) query = query.eq('branches.business_id', businessId)
+    else return null
+    const { data, error } = await query.maybeSingle()
     if (error) throw error
     return data
   },

@@ -97,12 +97,20 @@ export const CustomerController = {
   },
 
   async update(request: NextRequest, ctx: RequestContext, id: string) {
-    const { data, error } = await validateBody(request, updateSchema)
+    // Zod 4 applies .default() even under .partial(): without this, any edit
+    // that didn't send custom_fields reset them to {} (wiping the photo and
+    // every custom field). Keep only the fields this request actually sent.
+    const sentKeys = new Set(Object.keys(await request.clone().json().catch(() => ({}))))
+    const { data: parsed, error } = await validateBody(request, updateSchema)
     if (error) return error
+    const data = Object.fromEntries(
+      Object.entries(parsed).filter(([key]) => sentKeys.has(key))
+    ) as typeof parsed
     try {
       const customer = await CustomerService.update(id, ctx.businessId, {
         ...data,
-        email: data.email || null,
+        // Only touch email when it was sent ('' clears it).
+        ...('email' in data ? { email: data.email || null } : {}),
       })
       return ok(customer)
     } catch (err) {
