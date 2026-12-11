@@ -1,9 +1,9 @@
 'use client'
-import { useState, use } from 'react'
+import { useState, use, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowLeft, User, Wrench, ShoppingBag, FileText, Phone, Mail, MapPin, Cpu, CreditCard, Star, Plus, Pencil, Trash2, Banknote, Download, Receipt, Car } from 'lucide-react'
+import { ArrowLeft, User, Camera, Wrench, ShoppingBag, FileText, Phone, Mail, MapPin, Cpu, CreditCard, Star, Plus, Pencil, Trash2, Banknote, Download, Receipt, Car } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/brand-spinner'
 import { Button } from '@/components/ui/button'
 import { Badge, REPAIR_STATUS_VARIANTS } from '@/components/ui/badge'
@@ -13,7 +13,6 @@ import { Input } from '@/components/ui/input'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
 import { toast } from 'sonner'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
-import { ImageUpload } from '@/components/ui/image-upload'
 import { useAuthStore } from '@/store/auth.store'
 import { UnderlineTabs, EmptyState as KitEmptyState } from '@/components/shared/ui-kit'
 
@@ -144,6 +143,8 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
   // Edit customer (details + photo)
   const [editOpen, setEditOpen] = useState(false)
   const [savingCustomer, setSavingCustomer] = useState(false)
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const photoInputRef = useRef<HTMLInputElement>(null)
   const [custForm, setCustForm] = useState({ first_name: '', last_name: '', business_name: '', email: '', phone: '', address: '', photo_url: '' })
 
   // Store Credits
@@ -353,6 +354,23 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
       photo_url: String(customer.custom_fields?.photo_url ?? ''),
     })
     setEditOpen(true)
+  }
+
+  async function uploadCustomerPhoto(file: File) {
+    if (!file.type.startsWith('image/')) { toast.error('Choose an image file.'); return }
+    if (file.size > 10 * 1024 * 1024) { toast.error('Image is too large (max 10 MB).'); return }
+    setUploadingPhoto(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await fetch('/api/upload/image', { method: 'POST', body: fd })
+      const j = await res.json().catch(() => ({}))
+      if (!res.ok || !j.url) { toast.error(j.error ?? 'Upload failed.'); return }
+      setCustForm((f) => ({ ...f, photo_url: j.url }))
+    } finally {
+      setUploadingPhoto(false)
+      if (photoInputRef.current) photoInputRef.current.value = ''
+    }
   }
 
   async function saveCustomer() {
@@ -1111,16 +1129,45 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
       {/* Edit customer modal */}
       <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Edit Customer">
         <div className="space-y-3">
-          <div className="flex items-center gap-3">
-            <ImageUpload
-              value={custForm.photo_url}
-              onChange={(url) => setCustForm((f) => ({ ...f, photo_url: url }))}
-              size="lg"
-            />
-            <div>
+          {/* Photo: round avatar, click to upload (phones offer the camera too) */}
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              disabled={uploadingPhoto}
+              className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-full bg-primary/10 text-primary ring-1 ring-outline-variant"
+              aria-label="Change photo"
+            >
+              {custForm.photo_url
+                ? <img src={custForm.photo_url} alt="" className="h-full w-full object-cover" />
+                : <User className="mx-auto h-8 w-8" />}
+              <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                {uploadingPhoto
+                  ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  : <Camera className="h-5 w-5" />}
+              </span>
+            </button>
+            <div className="space-y-1">
               <p className="text-sm font-medium text-on-surface">Photo</p>
-              <p className="text-xs text-on-surface-variant">Upload, take a picture, or paste a link.</p>
+              <div className="flex items-center gap-3 text-xs">
+                <button type="button" onClick={() => photoInputRef.current?.click()} disabled={uploadingPhoto} className="font-medium text-primary hover:underline">
+                  {uploadingPhoto ? 'Uploading…' : custForm.photo_url ? 'Change' : 'Upload photo'}
+                </button>
+                {custForm.photo_url && !uploadingPhoto && (
+                  <button type="button" onClick={() => setCustForm((f) => ({ ...f, photo_url: '' }))} className="text-on-surface-variant hover:text-red-500">
+                    Remove
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-outline">JPG, PNG or WebP, up to 10 MB</p>
             </div>
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCustomerPhoto(f) }}
+            />
           </div>
           <div className="grid grid-cols-2 gap-2">
             <Input label="First name *" value={custForm.first_name} onChange={(e) => setCustForm((f) => ({ ...f, first_name: e.target.value }))} />
@@ -1132,7 +1179,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             <Input label="Email" type="email" value={custForm.email} onChange={(e) => setCustForm((f) => ({ ...f, email: e.target.value }))} />
           </div>
           <Input label="Address" value={custForm.address} onChange={(e) => setCustForm((f) => ({ ...f, address: e.target.value }))} />
-          <Button className="w-full" onClick={saveCustomer} loading={savingCustomer} disabled={!custForm.first_name.trim()}>
+          <Button className="w-full" onClick={saveCustomer} loading={savingCustomer} disabled={!custForm.first_name.trim() || uploadingPhoto}>
             Save Customer
           </Button>
         </div>
