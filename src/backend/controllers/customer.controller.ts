@@ -1,8 +1,8 @@
-import { NextRequest } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { type RequestContext } from '@/backend/middleware'
 import { CustomerService } from '@/backend/services/customer.service'
 import { VehicleService, normalizePlate } from '@/backend/services/vehicle.service'
-import { ok, created, notFound, forbidden, serverError, conflict } from '@/backend/utils/api-response'
+import { ok, created, notFound, forbidden, serverError, conflict, badRequest } from '@/backend/utils/api-response'
 import { validateBody } from '@/backend/utils/validate'
 import { getPagination } from '@/backend/utils/pagination'
 import { PlanLimitService } from '@/backend/services/plan-limit.service'
@@ -120,11 +120,29 @@ export const CustomerController = {
     }
   },
 
-  async remove(_request: NextRequest, ctx: RequestContext, id: string) {
+  // DELETE                → deletes if nothing is linked; otherwise 409 with
+  //                         what the customer has, so staff can confirm.
+  // DELETE ?force=true     → keeps sales/repairs/invoices/payments (no
+  //                         customer attached) and deletes the customer.
+  async remove(request: NextRequest, ctx: RequestContext, id: string) {
+    const force = request.nextUrl.searchParams.get('force') === 'true'
     try {
+      if (force) {
+        await CustomerService.removeKeepingHistory(id, ctx.businessId)
+        return ok({ deleted: true })
+      }
       await CustomerService.remove(id, ctx.businessId)
       return ok({ deleted: true })
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.code === 'CUSTOMER_HAS_HISTORY') {
+        const impact = await CustomerService.getDeleteImpact(id, ctx.businessId)
+        return NextResponse.json(
+          { data: { impact }, error: { code: 'CUSTOMER_HAS_HISTORY', message: 'This customer has history.' } },
+          { status: 409 }
+        )
+      }
+      if (err?.message === 'Customer not found') return notFound('Customer not found')
+      if (force && err?.message) return badRequest(err.message)
       return serverError('Failed to delete customer', err)
     }
   },

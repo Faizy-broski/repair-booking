@@ -181,12 +181,86 @@ export const CustomerService = {
     return data
   },
 
+  // What deleting this customer would affect. Shown to staff before they
+  // confirm, so nobody loses track of money owed or held.
+  async getDeleteImpact(id: string, businessId: string) {
+    const db = adminSupabase as any
+    const count = async (table: string, extra?: (q: any) => any) => {
+      let q = db.from(table).select('id', { count: 'exact', head: true }).eq('customer_id', id)
+      if (extra) q = extra(q)
+      const { count: c } = await q
+      return c ?? 0
+    }
+    const [repairs, sales, invoices, unpaidInvoices, appointments, giftCards, specialOrders, credit, points, owedSales] = await Promise.all([
+      count('repairs'),
+      count('sales'),
+      count('invoices'),
+      count('invoices', (q) => q.not('status', 'in', '(paid,void,refunded)')),
+      count('appointments'),
+      count('gift_cards'),
+      count('special_orders'),
+      db.from('store_credits').select('balance').eq('business_id', businessId).eq('customer_id', id).maybeSingle(),
+      db.from('loyalty_points').select('balance').eq('business_id', businessId).eq('customer_id', id).maybeSingle(),
+      db.from('sales').select('total, amount_paid').eq('customer_id', id).in('payment_status', ['unpaid', 'partial']).eq('is_refund', false),
+    ])
+    const owedOnAccount = ((owedSales.data ?? []) as { total: number; amount_paid: number | null }[])
+      .reduce((s, r) => s + Math.max(0, Number(r.total ?? 0) - Number(r.amount_paid ?? 0)), 0)
+    return {
+      repairs, sales, invoices, unpaid_invoices: unpaidInvoices, appointments,
+      gift_cards: giftCards, special_orders: specialOrders,
+      store_credit: Number(credit.data?.balance ?? 0),
+      loyalty_points: Number(points.data?.balance ?? 0),
+      owed_on_account: Math.round(owedOnAccount * 100) / 100,
+    }
+  },
+
+  // Plain delete. Throws CUSTOMER_HAS_HISTORY when anything still points at
+  // the customer (sales, repairs, invoices...), so staff can be asked first.
   async remove(id: string, businessId: string) {
     const { error } = await adminSupabase
       .from('customers')
       .delete()
       .eq('id', id)
       .eq('business_id', businessId)
-    if (error) throw error
+    if (error) {
+      if ((error as any).code === '23503') throw Object.assign(new Error('CUSTOMER_HAS_HISTORY'), { code: 'CUSTOMER_HAS_HISTORY' })
+      throw error
+    }
+  },
+
+  // Confirmed delete. Money records (sales, repairs, invoices, payments) are
+  // KEPT for the till, ledger and reports, just without a customer attached.
+  // The customer's own data goes: credit and points history, devices,
+  // vehicles, portal logins, estimates.
+  async removeKeepingHistory(id: string, businessId: string) {
+    const db = adminSupabase as any
+    const { data: cust } = await db.from('customers').select('id').eq('id', id).eq('business_id', businessId).maybeSingle()
+    if (!cust) throw new Error('Customer not found')
+
+    const step = async (label: string, run: Promise<{ error: any }>) => {
+      const { error } = await run
+      if (error) throw new Error(`${label}: ${error.message}`)
+    }
+
+    // Repairs linked to the customer's devices (devices are deleted below).
+    const { data: assets } = await db.from('customer_assets').select('id').eq('customer_id', id)
+    const assetIds = ((assets ?? []) as { id: string }[]).map((a) => a.id)
+    if (assetIds.length) await step('repairs (devices)', db.from('repairs').update({ asset_id: null }).in('asset_id', assetIds))
+
+    for (const table of ['repairs', 'sales', 'invoices', 'appointments', 'gift_cards', 'special_orders',
+                         'trade_in_transactions', 'sale_payments', 'repair_payments']) {
+      await step(table, db.from(table).update({ customer_id: null }).eq('customer_id', id))
+    }
+    for (const table of ['store_credit_transactions', 'loyalty_transactions']) {
+      await step(table, db.from(table).delete().eq('customer_id', id))
+    }
+
+    const { error } = await db.from('customers').delete().eq('id', id).eq('business_id', businessId)
+    if (error) {
+      const where = String(error.details ?? error.message ?? '').match(/table "([^"]+)"/)?.[1]
+      throw new Error(where
+        ? `Still linked to "${where}". Contact support to remove this customer.`
+        : (error.message ?? 'Failed to delete customer'))
+    }
   },
 }

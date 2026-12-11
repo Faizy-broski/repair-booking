@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect, useRef } from 'react'
 import { confirmToast } from '@/lib/confirm-toast'
+import { toast } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -115,7 +116,27 @@ export default function RepairCustomersPage() {
 
   async function onDelete(c: CustomerRow) {
     if (!await confirmToast(`Delete "${[c.first_name, c.last_name].filter(Boolean).join(' ')}"? This cannot be undone.`, 'Delete')) return
-    await fetch(`/api/customers/${c.id}`, { method: 'DELETE' })
+    let res = await fetch(`/api/customers/${c.id}`, { method: 'DELETE' })
+    if (res.status === 409) {
+      // Has sales/repairs/invoices: say what stays and what is lost, then confirm.
+      const i = (await res.json().catch(() => ({})))?.data?.impact ?? {}
+      const lost = [
+        i.unpaid_invoices > 0 && `${i.unpaid_invoices} unpaid invoice(s)`,
+        i.owed_on_account > 0 && `owes £${Number(i.owed_on_account).toFixed(2)} on account`,
+        i.store_credit > 0 && `£${Number(i.store_credit).toFixed(2)} store credit will be lost`,
+        i.loyalty_points > 0 && `${i.loyalty_points} loyalty points will be lost`,
+      ].filter(Boolean).join(', ')
+      const msg = `This customer has ${i.repairs ?? 0} repair(s), ${i.sales ?? 0} sale(s) and ${i.invoices ?? 0} invoice(s). `
+        + `These stay in your reports without a customer name.${lost ? ` Note: ${lost}.` : ''} Delete anyway?`
+      if (!await confirmToast(msg, 'Delete anyway')) return
+      res = await fetch(`/api/customers/${c.id}?force=true`, { method: 'DELETE' })
+    }
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}))
+      toast.error(j?.error?.message ?? 'Failed to delete customer.')
+      return
+    }
+    toast.success('Customer deleted.')
     queryClient.invalidateQueries({ queryKey: ['repair-customers', activeBranch?.id] })
   }
 

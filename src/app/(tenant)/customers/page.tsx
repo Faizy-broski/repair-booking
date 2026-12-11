@@ -21,6 +21,7 @@ import type { ColumnDef, VisibilityState } from '@tanstack/react-table'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
+import { Modal } from '@/components/ui/modal'
 import { showApiError } from '@/lib/limit-error'
 
 interface CustomerRow {
@@ -148,6 +149,9 @@ export default function CustomersPage() {
   const [editingCustomer, setEditingCustomer] = useState<CustomerRow | null>(null)
   const [editError, setEditError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<CustomerRow | null>(null)
+  // Second step when the customer has sales/repairs/invoices etc.
+  const [historyDelete, setHistoryDelete] = useState<{ target: CustomerRow; impact: DeleteImpact } | null>(null)
+  const [forceDeleting, setForceDeleting] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   // Edit sheet — vehicles (tyre template only), mirrors the Add Customer
   // sheet's vehicle section so both forms behave consistently.
@@ -366,9 +370,28 @@ export default function CustomersPage() {
       queryClient.invalidateQueries({ queryKey: ['customers', activeBranch?.id] })
     } else {
       if (prev) queryClient.setQueryData(customersKey, prev)
-      toast.error('Failed to delete customer.')
+      const j = await res.json().catch(() => ({}))
+      if (res.status === 409 && j.data?.impact) setHistoryDelete({ target, impact: j.data.impact })
+      else toast.error(j.error?.message ?? 'Failed to delete customer.')
     }
     setIsDeleting(false)
+  }
+
+  async function handleForceDelete() {
+    if (!historyDelete) return
+    const { target } = historyDelete
+    const name = [target.first_name, target.last_name].filter(Boolean).join(' ')
+    setForceDeleting(true)
+    try {
+      const res = await fetch(`/api/customers/${target.id}?force=true`, { method: 'DELETE' })
+      const j = await res.json().catch(() => ({}))
+      if (!res.ok) { toast.error(j.error?.message ?? 'Failed to delete customer.'); return }
+      toast.success(`Customer "${name}" deleted. Their sales and repairs stay in your reports.`)
+      setHistoryDelete(null)
+      queryClient.invalidateQueries({ queryKey: ['customers', activeBranch?.id] })
+    } finally {
+      setForceDeleting(false)
+    }
   }
 
   const TOGGLEABLE_COLS = ['name', 'email', 'business', 'phone', ...(isTyreShop ? ['vehicle'] : []), 'address', 'created_at']
@@ -676,6 +699,63 @@ export default function CustomersPage() {
         confirmLabel="Delete"
         loading={isDeleting}
       />
+
+      <Modal
+        open={!!historyDelete}
+        onClose={() => !forceDeleting && setHistoryDelete(null)}
+        title="This customer has history"
+      >
+        {historyDelete && (() => {
+          const i = historyDelete.impact
+          const name = [historyDelete.target.first_name, historyDelete.target.last_name].filter(Boolean).join(' ')
+          const money = (n: number) => `£${n.toFixed(2)}`
+          const warn = [
+            i.unpaid_invoices > 0 && `${i.unpaid_invoices} unpaid invoice${i.unpaid_invoices > 1 ? 's' : ''}`,
+            i.owed_on_account > 0 && `owes ${money(i.owed_on_account)} on account`,
+            i.store_credit > 0 && `${money(i.store_credit)} store credit (will be lost)`,
+            i.loyalty_points > 0 && `${i.loyalty_points} loyalty points (will be lost)`,
+          ].filter(Boolean) as string[]
+          const kept = [
+            i.repairs > 0 && `${i.repairs} repair${i.repairs > 1 ? 's' : ''}`,
+            i.sales > 0 && `${i.sales} sale${i.sales > 1 ? 's' : ''}`,
+            i.invoices > 0 && `${i.invoices} invoice${i.invoices > 1 ? 's' : ''}`,
+            i.appointments > 0 && `${i.appointments} appointment${i.appointments > 1 ? 's' : ''}`,
+            i.special_orders > 0 && `${i.special_orders} special order${i.special_orders > 1 ? 's' : ''}`,
+            i.gift_cards > 0 && `${i.gift_cards} gift card${i.gift_cards > 1 ? 's' : ''}`,
+          ].filter(Boolean) as string[]
+          return (
+            <div className="space-y-4 text-sm">
+              <p className="text-on-surface-variant">
+                <span className="font-semibold text-on-surface">{name}</span> can&apos;t be deleted straight away because they have records in your shop.
+              </p>
+              {warn.length > 0 && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+                  <p className="mb-1 font-semibold">Check before deleting:</p>
+                  <ul className="list-disc space-y-0.5 pl-5">{warn.map((w) => <li key={w}>{w}</li>)}</ul>
+                </div>
+              )}
+              {kept.length > 0 && (
+                <div className="rounded-lg border border-outline-variant bg-surface-container-low p-3">
+                  <p className="mb-1 font-semibold text-on-surface">Kept in your reports (without a customer name):</p>
+                  <p className="text-on-surface-variant">{kept.join(' · ')}</p>
+                </div>
+              )}
+              <p className="text-on-surface-variant">
+                Their contact details, devices, vehicles, credit and points history will be removed. This can&apos;t be undone.
+              </p>
+              <div className="flex justify-end gap-2 pt-1">
+                <Button variant="outline" onClick={() => setHistoryDelete(null)} disabled={forceDeleting}>Cancel</Button>
+                <Button variant="destructive" onClick={handleForceDelete} loading={forceDeleting}>Delete anyway</Button>
+              </div>
+            </div>
+          )
+        })()}
+      </Modal>
     </div>
   )
+}
+
+interface DeleteImpact {
+  repairs: number; sales: number; invoices: number; unpaid_invoices: number; appointments: number
+  gift_cards: number; special_orders: number; store_credit: number; loyalty_points: number; owed_on_account: number
 }
