@@ -610,7 +610,7 @@ export function InvoicePdf(props: InvoicePdfProps) {
 function ReceiptPdf({
   settings, invoiceNumber, status, issuedAt,
   businessName, branchName, branchAddress, branchPhone,
-  customerName, deviceName, deviceImei, faults, customerNote,
+  customerName, customerBusinessName, deviceName, deviceImei, faults, customerNote,
   items, subtotal, discount = 0, tax, total, amountPaid = 0, paymentMethods,
   family, bold, fmt, socialEntries,
 }: InvoicePdfProps & {
