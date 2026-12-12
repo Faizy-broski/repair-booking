@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'next/navigation'
 import { Plus, Download, CreditCard, RotateCcw, Loader2, UserPlus, MoreVertical, Pencil, Trash2, MessageCircle, Mail, AlertCircle, Clock, CheckCircle2 } from 'lucide-react'
@@ -38,7 +38,7 @@ interface InvoiceRow {
   customers?: { first_name: string; last_name: string | null } | null
 }
 
-interface CustomerOption { id: string; first_name: string; last_name: string | null }
+interface CustomerOption { id: string; first_name: string; last_name: string | null; business_name?: string | null }
 
 interface StatusSummary {
   unpaid: number; unpaid_total: number
@@ -148,6 +148,29 @@ export default function InvoicesPage() {
   const invoices = invoiceData?.invoices ?? []
   const total = invoiceData?.total ?? 0
   const customers = invoiceData?.customers ?? []
+
+  // "Bill to business": prefilled from the chosen customer; saved back to the
+  // customer (the invoice PDF prints customers.business_name as Bill To).
+  const selectedCustomerId = watch('customer_id') || ''
+  const selectedCustomer = customers.find((c) => c.id === selectedCustomerId) ?? null
+  const [billToBusiness, setBillToBusiness] = useState('')
+  useEffect(() => {
+    setBillToBusiness(selectedCustomer?.business_name ?? '')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCustomerId, selectedCustomer?.business_name])
+
+  async function saveBillToBusiness(): Promise<boolean> {
+    if (!selectedCustomer) return true
+    const next = billToBusiness.trim()
+    if (next === (selectedCustomer.business_name ?? '').trim()) return true
+    const res = await fetch(`/api/customers/${selectedCustomer.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ business_name: next || null }),
+    })
+    if (!res.ok) { toast.error('Could not save the business name.'); return false }
+    return true
+  }
   const summary = invoiceData?.summary ?? null
 
   async function changeStatus(invoiceId: string, newStatus: string) {
@@ -218,6 +241,8 @@ export default function InvoicesPage() {
     const tax = editingInvoice
       ? (editingInvoice.tax ?? 0)
       : discounted * (data.tax_rate / 100)
+
+    if (!await saveBillToBusiness()) return
 
     if (editingInvoice) {
       const res = await fetch(`/api/invoices/${editingInvoice.id}`, {
@@ -576,9 +601,27 @@ export default function InvoicesPage() {
             >
               <option value="">No customer</option>
               {customers.map((c) => (
-                <option key={c.id} value={c.id}>{c.first_name} {c.last_name ?? ''}</option>
+                <option key={c.id} value={c.id}>
+                  {c.first_name} {c.last_name ?? ''}{c.business_name ? ` — ${c.business_name}` : ''}
+                </option>
               ))}
             </select>
+            {selectedCustomer && (
+              <div className="mt-3">
+                <label className="mb-1 block text-sm font-medium text-on-surface-variant">Bill to business (optional)</label>
+                <input
+                  value={billToBusiness}
+                  onChange={(e) => setBillToBusiness(e.target.value)}
+                  placeholder="e.g. Cardtopia Ltd"
+                  className="w-full rounded-xl border border-outline-variant px-3 py-2 text-sm"
+                />
+                <p className="mt-1 text-xs text-on-surface-variant">
+                  {billToBusiness.trim()
+                    ? <>Invoice shows <span className="font-medium text-on-surface">{billToBusiness.trim()}</span>, Attn: {selectedCustomer.first_name} {selectedCustomer.last_name ?? ''}. Saved on the customer.</>
+                    : 'Leave empty to bill the person.'}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Line items */}
