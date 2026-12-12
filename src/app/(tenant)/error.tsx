@@ -1,4 +1,6 @@
 'use client'
+import { useEffect } from 'react'
+import { isChunkLoadError, reloadOnChunkError } from '@/lib/chunk-reload'
 
 export default function TenantError({
   error,
@@ -7,6 +9,10 @@ export default function TenantError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  // Stale tab after a deploy: load the new version instead of showing an error.
+  useEffect(() => { reloadOnChunkError(error) }, [error])
+  const stale = isChunkLoadError(error)
+
   return (
     <div className="flex min-h-[400px] flex-col items-center justify-center gap-4 p-8 text-center">
       <div className="rounded-full bg-red-100 p-4">
@@ -17,13 +23,15 @@ export default function TenantError({
       </div>
       <div>
         <h2 className="text-lg font-semibold text-on-surface">Something went wrong</h2>
-        <p className="mt-1 text-sm text-on-surface-variant">{error.message}</p>
+        <p className="mt-1 text-sm text-on-surface-variant">
+          {stale ? 'The app was just updated. Reload to get the latest version.' : error.message}
+        </p>
       </div>
       <button
-        onClick={reset}
+        onClick={() => (stale ? window.location.reload() : reset())}
         className="rounded-full bg-primary px-5 py-2 text-sm font-medium text-on-primary hover:bg-primary-dim"
       >
-        Try again
+        {stale ? 'Reload' : 'Try again'}
       </button>
     </div>
   )

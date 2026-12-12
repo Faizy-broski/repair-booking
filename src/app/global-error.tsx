@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { reloadOnChunkError } from "@/lib/chunk-reload";
 
 export default function GlobalError({
   error,
@@ -10,6 +11,8 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
+    // Stale tab after a deploy: reload into the new version.
+    if (reloadOnChunkError(error)) return;
     console.error(error);
   }, [error]);
 

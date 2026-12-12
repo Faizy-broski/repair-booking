@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { useEffect } from "react";
+import { reloadOnChunkError } from "@/lib/chunk-reload";
 import PageShell from "@/components/pages/PageShell";
 
 export default function Error({
@@ -13,6 +14,8 @@ export default function Error({
   reset: () => void;
 }) {
   useEffect(() => {
+    // Stale tab after a deploy: reload into the new version.
+    if (reloadOnChunkError(error)) return;
     console.error(error);
   }, [error]);
 
