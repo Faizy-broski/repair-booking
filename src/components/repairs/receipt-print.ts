@@ -284,7 +284,7 @@ ${dueAt ? `<div class="row"><span class="lbl">Due Date</span><span class="val">$
 ` : `
 <div class="row"><span class="lbl">Date</span><span class="val">${new Date(issuedAt).toLocaleDateString('en-GB')}</span></div>
 `}
-<div class="row"><span class="lbl">Customer</span><span class="val">${esc(d.customerBusinessName ? `${d.customerBusinessName} (${customerName})` : customerName)}</span></div>
+<div class="row"><span class="lbl">Customer</span><span class="val">${esc(d.customerBusinessName || customerName)}</span></div>
 <div class="row"><span class="lbl">Status</span><span class="val">${esc(status)}</span></div>
 
 ${isRepairReceipt ? `

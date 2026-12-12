@@ -620,7 +620,7 @@ export default function InvoicesPage() {
             />
             {selectedCustomer && billToBusiness.trim() && (
               <p className="mt-1 text-xs text-on-surface-variant">
-                Billed to <span className="font-medium text-on-surface">{billToBusiness.trim()}</span> · Attn: {[selectedCustomer.first_name, selectedCustomer.last_name].filter(Boolean).join(' ')}
+                Invoice will be billed to <span className="font-medium text-on-surface">{billToBusiness.trim()}</span> instead of {[selectedCustomer.first_name, selectedCustomer.last_name].filter(Boolean).join(' ')}.
               </p>
             )}
           </div>
