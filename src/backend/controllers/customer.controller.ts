@@ -6,6 +6,8 @@ import { ok, created, notFound, forbidden, serverError, conflict, badRequest } f
 import { validateBody } from '@/backend/utils/validate'
 import { getPagination } from '@/backend/utils/pagination'
 import { PlanLimitService } from '@/backend/services/plan-limit.service'
+import { PdfCacheService } from '@/backend/services/pdf-cache.service'
+import { adminSupabase } from '@/backend/config/supabase'
 import { z } from 'zod'
 
 const createSchema = z.object({
@@ -112,6 +114,11 @@ export const CustomerController = {
         // Only touch email when it was sent ('' clears it).
         ...('email' in data ? { email: data.email || null } : {}),
       })
+      // Invoices print the customer's name/business/contact, so drop their
+      // cached PDFs; the next open renders with the new details.
+      adminSupabase.from('invoices').select('id').eq('customer_id', id)
+        .then(({ data: invs }) => Promise.all(((invs ?? []) as { id: string }[]).map((i) => PdfCacheService.invalidate('invoices', i.id))))
+        .then(() => {}, () => {})
       return ok(customer)
     } catch (err) {
       const msg = err instanceof Error ? err.message : ''

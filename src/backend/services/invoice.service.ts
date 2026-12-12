@@ -181,6 +181,7 @@ export const InvoiceService = {
       branchPhone: branch?.phone ?? null,
       branchEmail: branch?.email ?? null,
       customerName: customer ? `${customer.first_name} ${customer.last_name ?? ''}`.trim() : '—',
+      customerBusinessName: customer?.business_name?.trim() || null,
       customerEmail: customer?.email ?? null,
       customerPhone: customer?.phone ?? null,
       customerAddress: customer?.address ?? null,

@@ -135,6 +135,7 @@ async function getRepairInvoiceData(repairId: string, branchId: string | null, b
     deviceName,
     deviceImei:      r.serial_number || 'N/A',
     faults:          faultsArr.length > 0 ? faultsArr.join(', ') : 'N/A',
+    customerBusinessName: customer?.business_name?.trim() || null,
     customerEmail:   customer?.email ?? null,
     customerPhone:   customer?.phone ?? null,
     customerAddress: customer?.address ?? null,

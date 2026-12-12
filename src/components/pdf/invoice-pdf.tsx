@@ -178,6 +178,8 @@ export interface InvoicePdfProps {
   branchPhone?: string | null
   branchEmail?: string | null
   customerName: string
+  // When set, the invoice is billed to the business; the person shows as "Attn".
+  customerBusinessName?: string | null
   customerEmail?: string | null
   customerPhone?: string | null
   customerAddress?: string | null
@@ -203,7 +205,7 @@ export function InvoicePdf(props: InvoicePdfProps) {
   const {
     settings, invoiceNumber, status, issuedAt, dueAt,
     businessName, branchName, branchAddress, branchPhone, branchEmail,
-    customerName, customerEmail, customerPhone, customerAddress,
+    customerName, customerBusinessName, customerEmail, customerPhone, customerAddress,
     deviceName, deviceImei, faults,
     items, subtotal, discount = 0, tax, total, amountPaid = 0, paymentMethods,
     notes, customerNote, currency = 'GBP',
@@ -432,7 +434,10 @@ export function InvoicePdf(props: InvoicePdfProps) {
         <View style={s.metaRow}>
           <View style={s.metaBlock}>
             <Text style={s.metaLabel}>BILL TO</Text>
-            <Text style={s.metaName}>{customerName}</Text>
+            <Text style={s.metaName}>{customerBusinessName || customerName}</Text>
+            {customerBusinessName && customerName && customerName !== '—' && (
+              <Text style={s.metaDetail}>Attn: {customerName}</Text>
+            )}
             {customerEmail && <Text style={s.metaDetail}>{customerEmail}</Text>}
             {customerPhone && <Text style={s.metaDetail}>{customerPhone}</Text>}
             {customerAddress && <Text style={s.metaDetail}>{customerAddress}</Text>}
@@ -711,7 +716,7 @@ function ReceiptPdf({
         </View>
         <View style={s.dateRow}>
           <Text style={s.dateLabel}>Customer</Text>
-          <Text style={s.dateValue}>{customerName}</Text>
+          <Text style={s.dateValue}>{customerBusinessName ? `${customerBusinessName} (${customerName})` : customerName}</Text>
         </View>
         <View style={s.dateRow}>
           <Text style={s.dateLabel}>Status</Text>
