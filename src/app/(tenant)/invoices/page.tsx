@@ -606,21 +606,22 @@ export default function InvoicesPage() {
                 </option>
               ))}
             </select>
-            {selectedCustomer && (
-              <div className="mt-3">
-                <label className="mb-1 block text-sm font-medium text-on-surface-variant">Bill to business (optional)</label>
-                <input
-                  value={billToBusiness}
-                  onChange={(e) => setBillToBusiness(e.target.value)}
-                  placeholder="e.g. Cardtopia Ltd"
-                  className="w-full rounded-xl border border-outline-variant px-3 py-2 text-sm"
-                />
-                <p className="mt-1 text-xs text-on-surface-variant">
-                  {billToBusiness.trim()
-                    ? <>Invoice shows <span className="font-medium text-on-surface">{billToBusiness.trim()}</span>, Attn: {selectedCustomer.first_name} {selectedCustomer.last_name ?? ''}. Saved on the customer.</>
-                    : 'Leave empty to bill the person.'}
-                </p>
-              </div>
+          </div>
+
+          {/* Bill to business: saved on the customer; the PDF prints it as Bill To */}
+          <div>
+            <label className="mb-1 block text-sm font-medium text-on-surface-variant">Bill to business (optional)</label>
+            <input
+              value={billToBusiness}
+              onChange={(e) => setBillToBusiness(e.target.value)}
+              disabled={!selectedCustomer}
+              placeholder={selectedCustomer ? 'Business name, e.g. Cardtopia Ltd' : 'Choose a customer first'}
+              className="w-full rounded-xl border border-outline-variant bg-transparent px-3 py-2 text-sm focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:bg-surface-container-low disabled:text-outline"
+            />
+            {selectedCustomer && billToBusiness.trim() && (
+              <p className="mt-1 text-xs text-on-surface-variant">
+                Billed to <span className="font-medium text-on-surface">{billToBusiness.trim()}</span> · Attn: {[selectedCustomer.first_name, selectedCustomer.last_name].filter(Boolean).join(' ')}
+              </p>
             )}
           </div>
 
