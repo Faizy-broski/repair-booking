@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
+import { listLegacyInvoices, formatInvoice } from '@/lib/stripe-legacy'
 import { createAdminClient } from '@/backend/config/supabase'
 import { getEffectiveUserId } from '@/lib/auth/get-effective-user'
 
@@ -44,30 +45,18 @@ export async function GET() {
       stripeCustomerId = sub?.stripe_customer_id ?? null
     }
 
-    if (!stripeCustomerId) {
-      return NextResponse.json({ data: [] })
-    }
-
-    // Fetch all invoices (paid + open so trialing users still see upcoming)
-    const [paid, open] = await Promise.all([
-      stripe.invoices.list({ customer: stripeCustomerId, limit: 24, status: 'paid' }),
-      stripe.invoices.list({ customer: stripeCustomerId, limit: 5,  status: 'open' }),
+    // Current account (TSN) invoices — paid + open so trialing users still see upcoming —
+    // plus read-only history from the previous account (Delta Wrap).
+    const [paid, open, legacy] = await Promise.all([
+      stripeCustomerId ? stripe.invoices.list({ customer: stripeCustomerId, limit: 24, status: 'paid' }) : { data: [] as Stripe.Invoice[] },
+      stripeCustomerId ? stripe.invoices.list({ customer: stripeCustomerId, limit: 5,  status: 'open' }) : { data: [] as Stripe.Invoice[] },
+      listLegacyInvoices(profile.business_id),
     ])
 
-    const all = [...paid.data, ...open.data].sort((a, b) => b.created - a.created)
-
-    const formatted = all.map((inv) => ({
-      id:                  inv.id,
-      date:                inv.created,
-      amount:              inv.amount_paid || inv.amount_due,
-      currency:            inv.currency,
-      status:              inv.status,
-      period_start:        inv.period_start,
-      period_end:          inv.period_end,
-      invoice_pdf:         inv.invoice_pdf,
-      hosted_invoice_url:  inv.hosted_invoice_url,
-      description:         inv.lines?.data?.[0]?.description ?? null,
-    }))
+    const seen = new Set<string>()
+    const formatted = [...paid.data, ...open.data].map(formatInvoice).concat(legacy)
+      .filter(inv => (seen.has(inv.id) ? false : (seen.add(inv.id), true)))
+      .sort((a, b) => b.date - a.date)
 
     return NextResponse.json({ data: formatted })
   } catch (err) {
