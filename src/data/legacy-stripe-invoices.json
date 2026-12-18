@@ -1,0 +1,188 @@
+{
+ "ebf0e026-1479-4739-9aa4-4ae59cb26471": [
+  {
+   "id": "in_1UTokH1f0GmXJyTNQKilvHIf",
+   "date": 1792786041,
+   "amount": 3480,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1792786041,
+   "period_end": 1792786041,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WVW9ORnBTYk5wTXNCSE1HZTBZdGZ3RzZ6UVQ3QkVtLDE4ODE2MTM0Nw0200pXtPgGSZ/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WVW9ORnBTYk5wTXNCSE1HZTBZdGZ3RzZ6UVQ3QkVtLDE4ODE2MTM0Nw0200pXtPgGSZ?s=ap",
+   "description": "1 × Custom Plan (at £29.00 / month)"
+  }
+ ],
+ "b822b350-8590-49c8-a421-1018dd92c468": [
+  {
+   "id": "in_1Uhobn1f0GmXJyTNDTrM6xcK",
+   "date": 1796122107,
+   "amount": 2900,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1793530010,
+   "period_end": 1796122010,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WakhBQ2FqQlpHQThpUUo3ZW42RFA0dGVYN2ZHTFlhLDE4ODE2MTM0Nw0200JLI5wYKh/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WakhBQ2FqQlpHQThpUUo3ZW42RFA0dGVYN2ZHTFlhLDE4ODE2MTM0Nw0200JLI5wYKh?s=ap",
+   "description": "1 × Custom Plan (at £29.00 / month)"
+  },
+  {
+   "id": "in_1UWwHv1f0GmXJyTNdD5myCdh",
+   "date": 1793530018,
+   "amount": 1906,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1790851610,
+   "period_end": 1793530010,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WWTJNR3p5eFJmamFBMzltOFBDU1l5SWtvcUR1elNILDE4ODE2MTM0Nw0200lz94xqng/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WWTJNR3p5eFJmamFBMzltOFBDU1l5SWtvcUR1elNILDE4ODE2MTM0Nw0200lz94xqng?s=ap",
+   "description": "Unused time on Custom Plan after 01 Oct 2026"
+  },
+  {
+   "id": "in_1ULjv41f0GmXJyTNccfH08TR",
+   "date": 1790860866,
+   "amount": 2900,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1790851610,
+   "period_end": 1793530010,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WTVNxSUpyUUFyM3BjSnVFN2sxZjVTb0RxY2FsalJxLDE4ODE2MTM0Nw0200exCh40kl/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WTVNxSUpyUUFyM3BjSnVFN2sxZjVTb0RxY2FsalJxLDE4ODE2MTM0Nw0200exCh40kl?s=ap",
+   "description": "1 × Custom Plan (at £29.00 / month) — corrected (replaces voided #7MRU5SBU-0007)"
+  },
+  {
+   "id": "in_1ULjuJ1f0GmXJyTNryiJCaID",
+   "date": 1790860819,
+   "amount": 0,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1790851610,
+   "period_end": 1793530010,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WTVNxVWgwQk1OT2J3QjlsMjFFZTk4TXplYXp4WndpLDE4ODE2MTM0Nw0200TSjpJWlf/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WTVNxVWgwQk1OT2J3QjlsMjFFZTk4TXplYXp4WndpLDE4ODE2MTM0Nw0200TSjpJWlf?s=ap",
+   "description": null
+  },
+  {
+   "id": "in_1UArEj1f0GmXJyTN0YR0zkBa",
+   "date": 1788267385,
+   "amount": 2900,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1788259610,
+   "period_end": 1788267385,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WQkRnNDZ1NThwZnlsYzZocjZMR2ZVTmFwNGUyVUlKLDE4ODE2MTM0Nw0200pSeEx2tH/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WQkRnNDZ1NThwZnlsYzZocjZMR2ZVTmFwNGUyVUlKLDE4ODE2MTM0Nw0200pSeEx2tH?s=ap",
+   "description": "Custom Plan"
+  },
+  {
+   "id": "in_1U0N6l1f0GmXJyTNjDG2Dbal",
+   "date": 1785768291,
+   "amount": 2900,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1785581210,
+   "period_end": 1788259610,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WME5zaVplV252TjZ2ZXNNWnJteHd2U2FNV3BVak1ULDE4ODE2MTM0Nw0200Mzhw2WSP/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WME5zaVplV252TjZ2ZXNNWnJteHd2U2FNV3BVak1ULDE4ODE2MTM0Nw0200Mzhw2WSP?s=ap",
+   "description": "1 x Custom Plan (at £29.00 / month) — no VAT, one-time"
+  },
+  {
+   "id": "in_1ToLfL1f0GmXJyTNHLuGB0xv",
+   "date": 1782902810,
+   "amount": 1900,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1782902810,
+   "period_end": 1782902810,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9VbnhhVVA1cFYwVUc1VUdYbE5PTmx4MDJzV1dxZnFuLDE4ODE2MTM0Nw02006VPlhyAl/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9VbnhhVVA1cFYwVUc1VUdYbE5PTmx4MDJzV1dxZnFuLDE4ODE2MTM0Nw02006VPlhyAl?s=ap",
+   "description": "1 × Starter (at £19.00 / month)"
+  }
+ ],
+ "03eb0ed2-51b8-4a2b-a164-84de57d17e4b": [
+  {
+   "id": "in_1UjedJ1f0GmXJyTNiK3nfra8",
+   "date": 1796560417,
+   "amount": 3480,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1793968358,
+   "period_end": 1796560358,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WbEF6SUpaazlmaWUwUXl0ZHY5WGFLSk1vaVJ1UlBSLDE4ODE2MTM0OA0200Zd5vP7c5/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WbEF6SUpaazlmaWUwUXl0ZHY5WGFLSk1vaVJ1UlBSLDE4ODE2MTM0OA0200Zd5vP7c5?s=ap",
+   "description": "1 × Custom Plan (at £29.00 / month)"
+  },
+  {
+   "id": "in_1UYmJw1f0GmXJyTNHGBc4gxn",
+   "date": 1793968360,
+   "amount": 3480,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1791289958,
+   "period_end": 1793968358,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WWndDUDVudldkcjMwRkF3MlNHOGJDMW5ZTzN6SUtKLDE4ODE2MTM0OA02005Zm1TWL3/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WWndDUDVudldkcjMwRkF3MlNHOGJDMW5ZTzN6SUtKLDE4ODE2MTM0OA02005Zm1TWL3?s=ap",
+   "description": "1 × Custom Plan (at £29.00 / month)"
+  },
+  {
+   "id": "in_1UNXYX1f0GmXJyTNuh2uUcFh",
+   "date": 1791289997,
+   "amount": 3480,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1788697958,
+   "period_end": 1791289958,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WT0tDb083QzNKVGUyNkJpZ2IwblEwQTB6bWcydEdBLDE4ODE2MTM0OA0200PFFzK2KJ/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WT0tDb083QzNKVGUyNkJpZ2IwblEwQTB6bWcydEdBLDE4ODE2MTM0OA0200PFFzK2KJ?s=ap",
+   "description": "1 × Custom Plan (at £29.00 / month)"
+  },
+  {
+   "id": "in_1UCfFf1f0GmXJyTNTBKZir6Y",
+   "date": 1788697971,
+   "amount": 3479,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1786019558,
+   "period_end": 1788697958,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WRDVRa3hnZkhHcFJSRlB1OTFtT0hHN09sUWhLQ1l1LDE4ODE2MTM0OA0200NiEJMmu6/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WRDVRa3hnZkhHcFJSRlB1OTFtT0hHN09sUWhLQ1l1LDE4ODE2MTM0OA0200NiEJMmu6?s=ap",
+   "description": "Unused time on Custom Plan after 07 Aug 2026"
+  },
+  {
+   "id": "in_1U1SMb1f0GmXJyTNuhVCH9wi",
+   "date": 1786026821,
+   "amount": 3480,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1786019558,
+   "period_end": 1786026821,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WMVZOT1pkcDhQM0lMWnlTazFzakpJMW1FUGk5MWRzLDE4ODE2MTM0OA0200bEtaNCY5/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9WMVZOT1pkcDhQM0lMWnlTazFzakpJMW1FUGk5MWRzLDE4ODE2MTM0OA0200bEtaNCY5?s=ap",
+   "description": "1 x Custom Plan (at £29.00 / month)"
+  },
+  {
+   "id": "in_1TqBhf1f0GmXJyTNj2PhQvpa",
+   "date": 1783341171,
+   "amount": 1900,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1780749158,
+   "period_end": 1783341158,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9VcHJRWUZpMnF4ZXpxQlNreWtVS0p6U2lld25YZm0zLDE4ODE2MTM0OA02006PySrur8/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9VcHJRWUZpMnF4ZXpxQlNreWtVS0p6U2lld25YZm0zLDE4ODE2MTM0OA02006PySrur8?s=ap",
+   "description": "1 × Starter (at £19.00 / month)"
+  },
+  {
+   "id": "in_1TfJP01f0GmXJyTN9wG0haCa",
+   "date": 1780749158,
+   "amount": 1900,
+   "currency": "gbp",
+   "status": "paid",
+   "period_start": 1780749158,
+   "period_end": 1780749158,
+   "invoice_pdf": "https://pay.stripe.com/invoice/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9VZWNlbmUzS2F6YUZOc2JidUFVM05ObVZ5Tk5sb1U0LDE4ODE2MTM0OA0200ZGkrIJCa/pdf?s=ap",
+   "hosted_invoice_url": "https://invoice.stripe.com/i/acct_1SYVx31f0GmXJyTN/live_YWNjdF8xU1lWeDMxZjBHbVhKeVROLF9VZWNlbmUzS2F6YUZOc2JidUFVM05ObVZ5Tk5sb1U0LDE4ODE2MTM0OA0200ZGkrIJCa?s=ap",
+   "description": "1 × Starter (at £19.00 / month)"
+  }
+ ]
+}

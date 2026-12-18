@@ -1,11 +1,13 @@
 /**
- * Read-only access to the previous Stripe account (Delta Wrap, CAD) so
- * billing history from before the move to the TSN account (GBP) still shows.
+ * Billing history from the previous Stripe account (Delta Wrap, CAD), kept so
+ * clients still see their old payments after moving to the TSN account (GBP).
  *
- * STRIPE_LEGACY_SECRET_KEY should be a restricted read-only key
- * (Invoices, Subscriptions, Customers: Read). When it isn't set, this is a no-op.
+ * The old account no longer bills POS clients, so its paid invoices are fixed —
+ * they were exported once into src/data/legacy-stripe-invoices.json (keyed by
+ * businessId). No key or call to the old account is needed.
  */
-import Stripe from 'stripe'
+import type Stripe from 'stripe'
+import legacyInvoices from '@/data/legacy-stripe-invoices.json'
 
 export interface BillingInvoice {
   id: string
@@ -35,25 +37,7 @@ export function formatInvoice(inv: Stripe.Invoice): BillingInvoice {
   }
 }
 
-const legacyKey = process.env.STRIPE_LEGACY_SECRET_KEY
-const legacyStripe = legacyKey ? new Stripe(legacyKey, { apiVersion: '2026-02-25.clover' }) : null
-
-/** Paid invoices for this business on the old Stripe account. Never throws. */
+/** Paid invoices this business had on the old Stripe account. */
 export async function listLegacyInvoices(businessId: string): Promise<BillingInvoice[]> {
-  if (!legacyStripe || !/^[0-9a-f-]{36}$/i.test(businessId)) return []
-  try {
-    // Every POS subscription carries metadata.businessId — find the old customer(s) through it.
-    const subs = await legacyStripe.subscriptions.search({
-      query: `metadata['businessId']:'${businessId}'`,
-      limit: 20,
-    })
-    const customerIds = [...new Set(subs.data.map(s => (typeof s.customer === 'string' ? s.customer : s.customer.id)))]
-    const lists = await Promise.all(
-      customerIds.map(customer => legacyStripe.invoices.list({ customer, status: 'paid', limit: 50 })),
-    )
-    return lists.flatMap(l => l.data).map(formatInvoice)
-  } catch (err) {
-    console.error('[stripe-legacy] invoice lookup failed:', err instanceof Error ? err.message : err)
-    return []
-  }
+  return (legacyInvoices as Record<string, BillingInvoice[]>)[businessId] ?? []
 }
