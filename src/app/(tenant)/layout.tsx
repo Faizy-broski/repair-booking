@@ -242,7 +242,12 @@ export default function TenantLayout({ children }: { children: React.ReactNode }
         }
 
         if (resolvedBranch) {
-          if (resolvedBranch.id !== persistedActiveBranch?.id) {
+          // Also refresh when the same branch's details changed (e.g. a new logo),
+          // otherwise the persisted copy stays stale across reloads.
+          if (
+            resolvedBranch.id !== persistedActiveBranch?.id ||
+            JSON.stringify(resolvedBranch) !== JSON.stringify(persistedActiveBranch)
+          ) {
             setActiveBranch(resolvedBranch)
           }
           // TTL-cached: returns immediately if configs are < 5 min old

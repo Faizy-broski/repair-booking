@@ -8,7 +8,7 @@ import { verifyImpersonationJwt } from '@/lib/impersonation'
 // it must be exempted by exact route, not swept in by a broader '/api/stripe/'
 // prefix, since other stripe routes (upgrade, checkout, etc.) are user-initiated
 // and authenticate themselves via cookies rather than relying on this middleware.
-const PUBLIC_PATHS = ['/api/auth/', '/api/webhooks/', '/api/stripe/webhook', '/api/public/', '/book/', '/s/', '/_next/', '/favicon.ico', '/images/', '/api/google-reviews/oauth/callback']
+const PUBLIC_PATHS = ['/api/auth/', '/api/webhooks/', '/api/stripe/webhook', '/api/public/', '/book/', '/s/', '/report/', '/_next/', '/favicon.ico', '/images/', '/api/google-reviews/oauth/callback']
 
 // Cache business existence checks so we don't hit the DB on every request.
 // Business records change rarely (creation, suspension). The cache expires

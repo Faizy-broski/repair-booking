@@ -2,11 +2,22 @@ import { adminSupabase } from '@/backend/config/supabase'
 
 export interface ConditionItem {
   label: string
-  status: 'ok' | 'damaged' | 'missing'
+  status: 'ok' | 'damaged' | 'missing' | 'not_tested'
   notes?: string | null
 }
 
 export const RepairConditionService = {
+  /** True if the repair exists and belongs to this business (repairs → branches.business_id). */
+  async repairBelongsToBusiness(repairId: string, businessId: string): Promise<boolean> {
+    const { data } = await (adminSupabase as any)
+      .from('repairs')
+      .select('id, branches!inner(business_id)')
+      .eq('id', repairId)
+      .eq('branches.business_id', businessId)
+      .maybeSingle()
+    return !!data
+  },
+
   async getConditions(repairId: string) {
     const { data, error } = await adminSupabase
       .from('repair_condition_items')

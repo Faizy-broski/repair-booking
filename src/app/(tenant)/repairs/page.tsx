@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { Plus, Search, LayoutGrid, List, AlertTriangle, Clock, ChevronLeft, Eye, Pencil, Trash2, FileText, Receipt, ChevronDown, FileDown, FileSpreadsheet, Printer, Columns, Lock, X, Mail, Send, RefreshCw, MoreHorizontal, Wallet, Star } from 'lucide-react'
+import { Plus, Search, LayoutGrid, List, AlertTriangle, Clock, ChevronLeft, Eye, Pencil, Trash2, FileText, Receipt, ChevronDown, FileDown, FileSpreadsheet, Printer, Columns, Lock, X, Mail, Send, RefreshCw, MoreHorizontal, Wallet, Star, ClipboardCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DataTable } from '@/components/shared/data-table'
 import { AsyncEmployeeSelect, type EmployeeOption, type EmployeeSelectHandle } from '@/components/shared/async-employee-select'
@@ -92,8 +92,10 @@ const EMPTY_JOB = {
   discount_value: '',
 }
 
-function ActionsMenu({ onEdit, onSlip, onInvoice, onDelete, onMessage, onEmail, canEmail, onOpen }: {
+function ActionsMenu({ onEdit, onSlip, onInvoice, onDelete, onMessage, onEmail, canEmail, onOpen, diagnosticHref }: {
   onEdit: () => void
+  /** Job page anchored at the Diagnostic Report card */
+  diagnosticHref: string
   onSlip: () => void
   onInvoice: () => void
   onDelete: () => void
@@ -115,7 +117,7 @@ function ActionsMenu({ onEdit, onSlip, onInvoice, onDelete, onMessage, onEmail, 
 
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="z-50 w-40 rounded-lg border border-outline-variant bg-surface shadow-lg overflow-hidden p-0 animate-in fade-in zoom-in-95 duration-100"
+          className="z-50 w-48 rounded-lg border border-outline-variant bg-surface shadow-lg overflow-hidden p-0 animate-in fade-in zoom-in-95 duration-100"
           sideOffset={5}
           align="end"
         >
@@ -127,6 +129,11 @@ function ActionsMenu({ onEdit, onSlip, onInvoice, onDelete, onMessage, onEmail, 
           </DropdownMenu.Item>
           <DropdownMenu.Item className={item} onSelect={onInvoice}>
             <FileText className="h-3.5 w-3.5 text-on-surface-variant" /> Invoice
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className={item} asChild>
+            <Link href={diagnosticHref}>
+              <ClipboardCheck className="h-3.5 w-3.5 text-violet-600" /> Diagnostic report
+            </Link>
           </DropdownMenu.Item>
           <DropdownMenu.Item className={item} onSelect={onMessage}>
             <Mail className="h-3.5 w-3.5 text-primary" /> Message
@@ -2283,6 +2290,7 @@ export default function RepairsPage() {
             onEdit={() => openEditFull(r)}
             onSlip={() => setSlipRepair(r)}
             onInvoice={() => handleOpenInvoice(r)}
+            diagnosticHref={`/repairs/${r.id}#diagnostic-report`}
             onOpen={() => prefetchInvoice(r.id)}
             onDelete={() => deleteRepair(r.id, r.job_number)}
             onMessage={() => setEmailPrompt({ repairId: r.id, jobNumber: r.job_number, currentStatus: r.status ?? 'received' })}

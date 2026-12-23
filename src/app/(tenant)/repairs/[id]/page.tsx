@@ -2,7 +2,7 @@
 import { useState, useEffect, use } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Edit, Clock, ClipboardList, Receipt, BookOpen, Printer, FlaskConical, Plus, Trash2, Pencil } from 'lucide-react'
+import { ArrowLeft, Edit, Clock, ClipboardList, Receipt, BookOpen, Printer, FlaskConical, Plus, Trash2, Pencil, FileText } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/brand-spinner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -23,6 +23,7 @@ import { PageHeader } from '@/components/shared/page-header'
 import { repairStatusChip } from '@/components/repairs/repair-status-chip'
 import { AddPartModal } from '@/components/repairs/add-part-modal'
 import { RepairHistory, type EditLogRow } from '@/components/repairs/repair-history'
+import { DiagnosticReportPanel } from '@/components/repairs/diagnostic-report-panel'
 
 
 interface Technician {
@@ -138,6 +139,13 @@ export default function RepairDetailPage({ params }: { params: Promise<{ id: str
     },
     enabled: !!id,
   })
+
+  // Opened from the list's "Diagnostic report" action → jump to that card once it renders
+  const hasRepair = !!repair
+  useEffect(() => {
+    if (!hasRepair || window.location.hash !== '#diagnostic-report') return
+    requestAnimationFrame(() => document.getElementById('diagnostic-report')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }, [hasRepair])
 
   // Sync derived local state once when this repair first loads
   useEffect(() => {
@@ -805,6 +813,25 @@ export default function RepairDetailPage({ params }: { params: Promise<{ id: str
         <CardContent className="space-y-2">
           <ConditionChecklist repairId={repair.id} stage="pre" title="Pre-repair Condition" />
           <ConditionChecklist repairId={repair.id} stage="post" title="Post-repair Condition" />
+        </CardContent>
+      </Card>
+
+      {/* Customer diagnostic report (PDF + public page) */}
+      <Card id="diagnostic-report" className="scroll-mt-20">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-sm">
+            <FileText className="h-4 w-4" />
+            Diagnostic Report
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <DiagnosticReportPanel
+            repairId={repair.id}
+            customFields={repair.custom_fields}
+            phone={repair.customers?.phone}
+            email={repair.customers?.email}
+            onSaved={() => queryClient.invalidateQueries({ queryKey: ['repair-detail', id] })}
+          />
         </CardContent>
       </Card>
 

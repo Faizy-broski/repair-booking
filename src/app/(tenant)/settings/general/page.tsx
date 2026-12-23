@@ -121,6 +121,11 @@ export default function GeneralSettingsPage() {
       body: JSON.stringify(data),
     })
     if (data.currency) setCurrency(data.currency)
+    // The API copies the logo to the main branch; reflect it in the sidebar now
+    const { activeBranch: current, branches, setActiveBranch, setBranches } = useAuthStore.getState()
+    const logo = data.logo_url || null
+    setBranches(branches.map((b) => (b.is_main ? { ...b, logo_url: logo } : b)))
+    if (current?.is_main) setActiveBranch({ ...current, logo_url: logo })
     setSavedBusiness(true)
     setTimeout(() => setSavedBusiness(false), 2000)
   }

@@ -1,20 +1,25 @@
 'use client'
 import { useState, useEffect } from 'react'
-import { Plus, Trash2, ChevronDown, ChevronRight, Save } from 'lucide-react'
+import { Plus, Trash2, ChevronDown, ChevronRight, Save, Check, X, Minus, type LucideIcon } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
+
+// 'ok' = Passed, 'damaged' = Failed, 'not_tested' = Not tested.
+// 'missing' is legacy (before migration 218) — shown as Failed (missing).
+type CheckStatus = 'ok' | 'damaged' | 'not_tested' | 'missing'
 
 interface ConditionItem {
   id?: string
   label: string
-  status: 'ok' | 'damaged' | 'missing'
+  status: CheckStatus
   notes: string
 }
 
-const STATUS_CONFIG = {
-  ok:      { label: 'OK',      color: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20' },
-  damaged: { label: 'Damaged', color: 'bg-amber-500/10 text-amber-600 border-amber-500/20' },
-  missing: { label: 'Missing', color: 'bg-red-500/10 text-red-600 border-red-300' },
+// active = solid fill when selected; idle = hover tint when not selected
+const STATUS_CONFIG: Record<'ok' | 'damaged' | 'not_tested', { label: string; icon: LucideIcon; active: string; idle: string }> = {
+  ok:         { label: 'Passed',     icon: Check, active: 'bg-emerald-600 border-emerald-600 text-white', idle: 'hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700' },
+  damaged:    { label: 'Failed',     icon: X,     active: 'bg-red-600 border-red-600 text-white',         idle: 'hover:border-red-500 hover:bg-red-50 hover:text-red-700' },
+  not_tested: { label: 'Not tested', icon: Minus, active: 'bg-slate-600 border-slate-600 text-white',     idle: 'hover:border-slate-500 hover:bg-slate-100 hover:text-slate-800' },
 }
 
 const DEFAULT_LABELS = [
@@ -33,6 +38,7 @@ export function ConditionChecklist({ repairId, stage, title }: ConditionChecklis
   const [items, setItems] = useState<ConditionItem[]>([])
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const queryClient = useQueryClient()
 
   const { data: serverItems, isLoading: loading } = useQuery({
@@ -42,7 +48,7 @@ export function ConditionChecklist({ repairId, stage, title }: ConditionChecklis
       const json = await res.json()
       return json.data ?? []
     },
-    enabled: open,
+    // Prefetch on page load (pre + post share this query) so opening is instant
     staleTime: 5 * 60 * 1000,
   })
 
@@ -55,13 +61,13 @@ export function ConditionChecklist({ repairId, stage, title }: ConditionChecklis
       if (stageItems.length > 0) {
         setItems(stageItems)
       } else {
-        setItems(DEFAULT_LABELS.map((label) => ({ label, status: 'ok' as const, notes: '' })))
+        setItems(DEFAULT_LABELS.map((label) => ({ label, status: 'not_tested' as const, notes: '' })))
       }
     }
   }, [serverItems, stage])
 
   function addItem() {
-    setItems((prev) => [...prev, { label: '', status: 'ok', notes: '' }])
+    setItems((prev) => [...prev, { label: '', status: 'not_tested', notes: '' }])
   }
 
   function updateItem(idx: number, patch: Partial<ConditionItem>) {
@@ -74,23 +80,39 @@ export function ConditionChecklist({ repairId, stage, title }: ConditionChecklis
 
   async function handleSave() {
     setSaving(true)
-    await fetch(`/api/repairs/${repairId}/conditions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        stage,
-        items: items.filter((i) => i.label.trim()).map((i) => ({
-          label: i.label,
-          status: i.status,
-          notes: i.notes || null,
-        })),
-      }),
-    })
-    queryClient.invalidateQueries({ queryKey: ['conditions', repairId] })
-    setSaving(false)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
+    setSaveError('')
+    try {
+      const res = await fetch(`/api/repairs/${repairId}/conditions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stage,
+          items: items.filter((i) => i.label.trim()).map((i) => ({
+            label: i.label.trim(),
+            status: i.status,
+            notes: i.notes.trim() || null,
+          })),
+        }),
+      })
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}))
+        setSaveError(json.error?.message ?? 'Could not save the checks.')
+        return
+      }
+      queryClient.invalidateQueries({ queryKey: ['conditions', repairId] })
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2000)
+    } finally {
+      setSaving(false)
+    }
   }
+
+  const counted = items.filter((i) => i.label.trim())
+  const passed = counted.filter((i) => i.status === 'ok').length
+  const failed = counted.filter((i) => i.status === 'damaged' || i.status === 'missing').length
+  const notTested = counted.filter((i) => i.status === 'not_tested').length
+  // Collapsed header only shows counts once this stage has been saved (not for the unsaved defaults)
+  const hasSaved = (serverItems ?? []).some((i: { stage: string }) => i.stage === stage)
 
   return (
     <div className="rounded-lg border border-outline-variant">
@@ -99,12 +121,16 @@ export function ConditionChecklist({ repairId, stage, title }: ConditionChecklis
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-surface-container-low"
       >
-        <span className="text-sm font-medium text-on-surface">{title}</span>
-        <div className="flex items-center gap-2">
-          {items.length > 0 && open && (
-            <span className="text-xs text-outline">{items.length} items</span>
+        <span className="text-sm font-semibold text-gray-900 dark:text-on-surface">{title}</span>
+        <div className="flex items-center gap-1.5">
+          {counted.length > 0 && (open || hasSaved) && (
+            <>
+              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">{passed} passed</span>
+              <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">{failed} failed</span>
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">{notTested} not tested</span>
+            </>
           )}
-          {open ? <ChevronDown className="h-4 w-4 text-outline" /> : <ChevronRight className="h-4 w-4 text-outline" />}
+          {open ? <ChevronDown className="h-4 w-4 text-gray-700 dark:text-on-surface-variant" /> : <ChevronRight className="h-4 w-4 text-gray-700 dark:text-on-surface-variant" />}
         </div>
       </button>
 
@@ -116,47 +142,68 @@ export function ConditionChecklist({ repairId, stage, title }: ConditionChecklis
               {[1, 2, 3].map((i) => <div key={i} className="h-8 animate-pulse rounded bg-surface-container" />)}
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-3">
               {items.map((item, idx) => (
-                <div key={idx} className="flex items-center gap-2">
-                  <input
-                    value={item.label}
-                    onChange={(e) => updateItem(idx, { label: e.target.value })}
-                    placeholder="Component name"
-                    className="h-8 flex-1 rounded border border-outline-variant px-2 text-sm focus:border-primary focus:outline-none"
-                  />
-                  {/* Status toggle */}
-                  <div className="flex rounded-md border border-outline-variant overflow-hidden">
-                    {(Object.keys(STATUS_CONFIG) as Array<keyof typeof STATUS_CONFIG>).map((s) => (
-                      <button
-                        key={s}
-                        onClick={() => updateItem(idx, { status: s })}
-                        className={`px-2 py-1 text-xs font-medium transition-colors ${
-                          item.status === s ? STATUS_CONFIG[s].color : 'text-outline hover:bg-surface-container-low'
-                        }`}
-                      >
-                        {STATUS_CONFIG[s].label}
-                      </button>
-                    ))}
+                <div key={idx} className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      value={item.label}
+                      onChange={(e) => updateItem(idx, { label: e.target.value })}
+                      placeholder="Check name"
+                      className="h-9 min-w-[140px] flex-1 rounded-lg border border-gray-300 px-3 text-sm font-medium text-gray-900 placeholder:text-gray-500 focus:border-primary focus:outline-none dark:border-outline-variant dark:bg-transparent dark:text-on-surface"
+                    />
+                    {/* Result buttons */}
+                    <div className="flex gap-1.5" role="radiogroup" aria-label={`Result for ${item.label || 'check'}`}>
+                      {(Object.keys(STATUS_CONFIG) as Array<keyof typeof STATUS_CONFIG>).map((s) => {
+                        const cfg = STATUS_CONFIG[s]
+                        const Icon = cfg.icon
+                        const active = item.status === s || (s === 'damaged' && item.status === 'missing')
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => updateItem(idx, { status: s })}
+                            className={`flex h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                              active ? `${cfg.active} shadow-sm` : `border-gray-300 bg-white text-gray-800 dark:border-outline-variant dark:bg-transparent dark:text-on-surface ${cfg.idle}`
+                            }`}
+                          >
+                            <Icon className="h-3.5 w-3.5" strokeWidth={2.5} />
+                            {s === 'damaged' && item.status === 'missing' ? 'Failed (missing)' : cfg.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeItem(idx)}
+                      className="flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 hover:bg-red-50 hover:text-red-600"
+                      aria-label="Remove check"
+                      title="Remove check"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
-                  <button onClick={() => removeItem(idx)} className="text-outline-variant hover:text-red-400">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <input
+                    value={item.notes}
+                    onChange={(e) => updateItem(idx, { notes: e.target.value })}
+                    placeholder="Notes (optional) — e.g. cracked top-left corner"
+                    className="h-8 w-full rounded-lg border border-gray-200 px-3 text-sm text-gray-900 placeholder:text-gray-500 focus:border-primary focus:outline-none dark:border-outline-variant dark:bg-transparent dark:text-on-surface"
+                  />
                 </div>
               ))}
 
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  onClick={addItem}
-                  className="flex items-center gap-1 text-xs text-primary hover:text-primary"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add item
-                </button>
+              <div className="flex items-center gap-2 border-t border-gray-200 pt-3 dark:border-outline-variant">
+                <Button size="sm" variant="outline" type="button" onClick={addItem}>
+                  <Plus className="h-3.5 w-3.5 mr-1" />
+                  Add check
+                </Button>
                 <div className="flex-1" />
-                <Button size="sm" variant="outline" loading={saving} onClick={handleSave}>
+                {saveError && <span className="text-sm font-medium text-red-600">{saveError}</span>}
+                <Button size="sm" loading={saving} onClick={handleSave}>
                   <Save className="h-3.5 w-3.5 mr-1" />
-                  {saved ? 'Saved!' : 'Save'}
+                  {saved ? 'Saved!' : `Save ${stage === 'pre' ? 'pre-repair' : 'post-repair'} checks`}
                 </Button>
               </div>
             </div>
