@@ -55,6 +55,9 @@ function globalFromAddress(displayName?: string): string {
   return displayName ? `"${displayName}" <${addr}>` : addr
 }
 
+/** Platform (RepairBooking) SMTP — for bulk platform emails that reuse one transporter per batch. */
+export { getGlobalTransporter as getPlatformTransporter, globalFromAddress as platformFromAddress }
+
 /**
  * Fetch per-business SMTP config from the database (lazy import to avoid circular deps
  * and to keep this service usable in edge/non-Supabase contexts).

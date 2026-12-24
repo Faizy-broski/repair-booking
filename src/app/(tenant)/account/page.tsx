@@ -15,6 +15,8 @@ import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/shared/page-header'
 import { useTour } from '@/hooks/use-tour'
 import { ANNUAL_DISCOUNT } from '@/lib/pricing'
+import { Toggle } from '@/components/ui/toggle'
+import { toast } from 'sonner'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -483,6 +485,32 @@ function AccountPageInner() {
                 </div>
               </>
             )}
+          </div>
+
+          {/* ── Product update emails (feature announcements) ───────────── */}
+          <div className="rounded-2xl border border-outline-variant bg-surface-container-lowest p-5 flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-semibold text-on-surface">Product update emails</h2>
+              <p className="mt-0.5 text-sm text-on-surface-variant">
+                Get an email when we release a new feature. You&apos;ll still see new features inside the app.
+              </p>
+            </div>
+            <Toggle
+              checked={(profile as { product_update_emails?: boolean } | null)?.product_update_emails !== false}
+              aria-label="Product update emails"
+              onChange={async (on: boolean) => {
+                if (!profile) return
+                const prev = profile
+                setProfile({ ...profile, product_update_emails: on } as typeof profile)
+                const res = await fetch('/api/account/profile', {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ product_update_emails: on }),
+                }).catch(() => null)
+                if (!res?.ok) { setProfile(prev); toast.error('Could not save your email preference') }
+                else toast.success(on ? 'Product update emails on' : 'Product update emails off')
+              }}
+            />
           </div>
 
           {/* ── Replay tour ─────────────────────────────────────────────── */}

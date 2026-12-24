@@ -24,10 +24,11 @@ async function getProfile(request: NextRequest, ctx: RequestContext) {
 async function patchProfile(request: NextRequest, ctx: RequestContext) {
   try {
     const body = await request.json()
-    const allowed = ['tour_completed'] as const
+    // Boolean-only self-service fields
+    const allowed = ['tour_completed', 'product_update_emails'] as const
     const update: Record<string, unknown> = {}
     for (const key of allowed) {
-      if (key in body) update[key] = body[key]
+      if (key in body && typeof body[key] === 'boolean') update[key] = body[key]
     }
     if (Object.keys(update).length === 0) return ok({})
     const { data, error } = await adminSupabase

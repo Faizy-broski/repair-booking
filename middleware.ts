@@ -46,6 +46,7 @@ const TENANT_ROUTES = [
   '/dashboard', '/repairs', '/pos', '/customers', '/inventory',
   '/employees', '/reports', '/invoices', '/appointments', '/messages',
   '/expenses', '/gift-cards', '/settings', '/phone', '/google-reviews', '/account',
+  '/whats-new',
 ]
 
 function getSubdomain(host: string): string | null {

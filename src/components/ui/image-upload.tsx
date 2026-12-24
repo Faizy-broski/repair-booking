@@ -16,6 +16,8 @@ interface ImageUploadProps {
   className?: string
   /** Auto-trim transparent/near-white padding before upload (logos squeezed into a fixed box). */
   trimPadding?: boolean
+  /** Upload endpoint — defaults to the tenant route; super admin passes its own. */
+  uploadUrl?: string
 }
 
 const COMPACT_SIZES = {
@@ -33,7 +35,7 @@ const COMPACT_SIZES = {
  * Compact mode (for catalogue rows):
  *   <ImageUpload value={imageUrl} onChange={setImageUrl} compact />
  */
-export function ImageUpload({ value, onChange, label, compact = false, size = 'sm', className, trimPadding = false }: ImageUploadProps) {
+export function ImageUpload({ value, onChange, label, compact = false, size = 'sm', className, trimPadding = false, uploadUrl = '/api/upload/image' }: ImageUploadProps) {
   const fileRef    = useRef<HTMLInputElement>(null)
   const videoRef   = useRef<HTMLVideoElement>(null)
   const canvasRef  = useRef<HTMLCanvasElement>(null)
@@ -93,7 +95,7 @@ export function ImageUpload({ value, onChange, label, compact = false, size = 's
       const toUpload = trimPadding ? await trimImagePadding(file) : file
       const form = new FormData()
       form.append('file', toUpload)
-      const res = await fetch('/api/upload/image', { method: 'POST', body: form })
+      const res = await fetch(uploadUrl, { method: 'POST', body: form })
       if (res.status === 413) {
         setError('Image is too large — please use an image under 10 MB')
         return

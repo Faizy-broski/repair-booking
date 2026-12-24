@@ -1,6 +1,6 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
-import { Menu, ChevronDown, MessageSquare, Mail, ArrowRight, User, Settings, LogOut, Megaphone, Info, AlertTriangle, Wrench, X, Loader2, Plus, Sun, Moon } from 'lucide-react'
+import { Menu, ChevronDown, MessageSquare, Mail, ArrowRight, User, Settings, LogOut, Megaphone, Info, AlertTriangle, Wrench, X, Sparkles, Loader2, Plus, Sun, Moon } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { useAuthStore } from '@/store/auth.store'
 import { useMessageStore } from '@/store/message.store'
@@ -21,6 +21,7 @@ const BROADCAST_ICON = {
   warning:     { icon: AlertTriangle, cls: 'text-amber-500' },
   downtime:    { icon: AlertTriangle, cls: 'text-red-500' },
   maintenance: { icon: Wrench,        cls: 'text-amber-500' },
+  feature:     { icon: Sparkles,      cls: 'text-brand-teal' },
 } as const
 
 export function Topbar({ onMenuClick }: TopbarProps) {
@@ -36,6 +37,7 @@ export function Topbar({ onMenuClick }: TopbarProps) {
   const broadcastUnreadCount = useBroadcastsStore((s) => s.unreadCount)
   const unreadBroadcasts = useBroadcastsStore((s) => s.unreadList)
   const markBroadcastRead = useBroadcastsStore((s) => s.markRead)
+  const openGuide = useBroadcastsStore((s) => s.openGuide)
   const router = useRouter()
   const initials = (profile?.full_name ?? 'U').charAt(0).toUpperCase()
 
@@ -158,7 +160,12 @@ export function Topbar({ onMenuClick }: TopbarProps) {
                         <Icon className={`h-4 w-4 mt-0.5 shrink-0 ${meta.cls}`} />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-start justify-between gap-2">
-                            <p className="text-sm font-semibold text-on-surface leading-snug">{b.title}</p>
+                            <p className="text-sm font-semibold text-on-surface leading-snug">
+                              {b.type === 'feature' && (
+                                <span className="mr-1.5 rounded bg-brand-teal px-1.5 py-0.5 align-middle text-[9px] font-bold uppercase tracking-wide text-white">New</span>
+                              )}
+                              {b.title}
+                            </p>
                             <button
                               onClick={() => dismissBroadcast(b)}
                               className="shrink-0 rounded p-0.5 text-outline hover:text-on-surface transition-colors"
@@ -168,13 +175,28 @@ export function Topbar({ onMenuClick }: TopbarProps) {
                             </button>
                           </div>
                           <p className="text-xs text-on-surface-variant mt-0.5 whitespace-pre-wrap">{b.body}</p>
-                          <p className="text-[10px] text-outline mt-1">{formatDateTime(b.created_at)}</p>
+                          {b.type === 'feature' && (b.guide?.length ?? 0) > 0 && (
+                            <button
+                              onClick={() => { setAnnounceOpen(false); openGuide(b.id) }}
+                              className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-brand-teal px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-teal-dark"
+                            >
+                              <Sparkles className="h-3 w-3" /> View guide
+                            </button>
+                          )}
+                          <p className="text-[10px] text-outline mt-1">{formatDateTime(b.published_at ?? b.created_at)}</p>
                         </div>
                       </div>
                     )
                   })
                 )}
               </div>
+              <Link
+                href="/whats-new"
+                onClick={() => setAnnounceOpen(false)}
+                className="flex items-center justify-center gap-1.5 border-t border-outline-variant px-4 py-2.5 text-sm font-semibold text-primary hover:bg-surface-container-low"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> See all new features
+              </Link>
             </div>
           )}
         </div>

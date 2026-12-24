@@ -6,6 +6,7 @@ import { Topbar } from '@/components/layout/topbar'
 import { NotificationToasts } from '@/components/layout/notification-toasts'
 import { MessageBadge } from '@/components/layout/message-badge'
 import { BroadcastBanner } from '@/components/layout/broadcast-banner'
+import { FeatureGuideModal } from '@/components/announcements/feature-guide-modal'
 import { TourGuide } from '@/components/shared/tour-guide'
 import { ImpersonationBanner } from '@/components/shared/impersonation-banner'
 import { useAuthStore } from '@/store/auth.store'
@@ -79,25 +80,45 @@ export default function TenantLayout({ children }: { children: React.ReactNode }
 
   // Load broadcasts once profile+business is available.
   // useRef guard prevents React 18 StrictMode double-invoke from firing two fetches.
-  useEffect(() => {
-    if (!broadcastsBusinessId || broadcastsFetched.current) return
-    broadcastsFetched.current = true
+  const loadBroadcasts = useCallback(() => {
     fetch('/api/broadcasts')
       .then((r) => r.ok ? r.json() : null)
       .then((j) => {
         if (j?.data) setBroadcastsLoaded(j.data.broadcasts ?? [], j.data.readIds ?? [])
       })
       .catch(() => {})
-  }, [broadcastsBusinessId, setBroadcastsLoaded])
+  }, [setBroadcastsLoaded])
+
+  useEffect(() => {
+    if (!broadcastsBusinessId || broadcastsFetched.current) return
+    broadcastsFetched.current = true
+    loadBroadcasts()
+  }, [broadcastsBusinessId, loadBroadcasts])
+
+  // Plan / business-type targeting is evaluated on the server, so for those
+  // broadcasts (and feature announcements) re-fetch instead of judging client-side.
+  const needsServerCheck = (b: SystemBroadcast) =>
+    b.type === 'feature' || !!b.target_plan_ids?.length || !!b.target_vertical_ids?.length
 
   // Realtime: super-admin publishes → UPDATE event fires on system_broadcasts
   // No filterColumn — subscribe to all changes; RLS blocks drafts/archived at DB level.
   // Both INSERT (new active broadcast) and UPDATE (draft→active, active→archived) handled.
   useRealtime<SystemBroadcast & Record<string, unknown>>({
     table: 'system_broadcasts',
-    onInsert: (b) => addBroadcast(b as unknown as SystemBroadcast, broadcastsBusinessId),
-    onUpdate: (b) => syncBroadcast(b as unknown as SystemBroadcast, broadcastsBusinessId),
+    onInsert: (b) => {
+      const sb = b as unknown as SystemBroadcast
+      if (needsServerCheck(sb)) { if (sb.status === 'active') loadBroadcasts() }
+      else addBroadcast(sb, broadcastsBusinessId)
+    },
+    onUpdate: (b) => {
+      const sb = b as unknown as SystemBroadcast
+      // Archive / expiry removal is safe client-side; anything that could add one goes via the server
+      if (needsServerCheck(sb) && sb.status === 'active') loadBroadcasts()
+      else syncBroadcast(sb, broadcastsBusinessId)
+    },
   })
+  const tourDone = useAuthStore((s) => !!(s.profile as { tour_completed?: boolean } | null)?.tour_completed)
+  const hasAccess = useAuthStore((s) => s.subscriptionStatus === null || s.subscriptionStatus.hasAccess)
 
   // Realtime: when an admin toggles a module in Settings, branch_module_overrides
   // changes → invalidate the client-side config cache so the sidebar updates immediately.
@@ -340,6 +361,8 @@ export default function TenantLayout({ children }: { children: React.ReactNode }
         <NotificationToasts />
         <MessageBadge />
         <TourGuide />
+        {/* Auto pop-up waits for the onboarding tour, and never shows to an impersonating super admin or a locked account */}
+        <FeatureGuideModal disabled={!!impersonatingBusiness || !tourDone || !hasAccess} />
         <Toaster richColors position="top-center" />
       </div>
     </Providers>

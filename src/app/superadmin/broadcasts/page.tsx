@@ -1,7 +1,12 @@
 'use client'
 import { useState, useEffect, useRef } from 'react'
-import { Megaphone, Plus, Send, Archive, Pencil, X, AlertTriangle, Info, Wrench, Clock, Globe, Building2, Search, ChevronDown } from 'lucide-react'
-import type { SystemBroadcast, BroadcastType } from '@/backend/services/broadcast.service'
+import { Megaphone, Plus, Send, Archive, Pencil, X, AlertTriangle, Info, Wrench, Clock, Globe, Building2, Search, ChevronDown, Sparkles, ArrowUp, ArrowDown, Trash2, Eye, Mail, Users, MousePointerClick } from 'lucide-react'
+import type { SystemBroadcast, BroadcastType, GuideStep } from '@/backend/services/broadcast.service'
+import { ImageUpload } from '@/components/ui/image-upload'
+import { FeatureGuidePreview } from '@/components/announcements/feature-guide-modal'
+
+interface Option { id: string; name: string }
+interface Stats { seen: number; clicked: number; emails: { sent: number; pending: number; failed: number } }
 
 interface BusinessOption {
   id: string
@@ -14,6 +19,7 @@ const TYPE_META: Record<BroadcastType, { label: string; icon: React.ElementType;
   warning:     { label: 'Warning',     icon: AlertTriangle, color: 'text-amber-600', bg: 'bg-amber-50 border-amber-200' },
   downtime:    { label: 'Downtime',    icon: AlertTriangle, color: 'text-red-600',   bg: 'bg-red-50 border-red-200' },
   maintenance: { label: 'Maintenance', icon: Wrench,        color: 'text-orange-600',bg: 'bg-orange-50 border-orange-200' },
+  feature:     { label: 'New feature', icon: Sparkles,      color: 'text-teal-700',  bg: 'bg-teal-50 border-teal-200' },
 }
 
 const STATUS_PILL: Record<string, string> = {
@@ -29,6 +35,14 @@ interface FormState {
   target_scope: 'all' | 'business'
   target_business_id: string | null
   expires_at: string
+  target_plan_ids: string[]
+  target_vertical_ids: string[]
+  // Feature announcements
+  guide: GuideStep[]
+  cta_label: string
+  cta_url: string
+  show_popup: boolean
+  send_email: boolean
 }
 
 const DEFAULT_FORM: FormState = {
@@ -38,7 +52,16 @@ const DEFAULT_FORM: FormState = {
   target_scope: 'all',
   target_business_id: null,
   expires_at: '',
+  target_plan_ids: [],
+  target_vertical_ids: [],
+  guide: [],
+  cta_label: '',
+  cta_url: '',
+  show_popup: true,
+  send_email: true,
 }
+
+const EMPTY_STEP: GuideStep = { title: '', body: '', image_url: null }
 
 export default function BroadcastsPage() {
   const [broadcasts, setBroadcasts] = useState<SystemBroadcast[]>([])
@@ -50,6 +73,13 @@ export default function BroadcastsPage() {
   const [publishing, setPublishing] = useState<string | null>(null)
   const [archiving, setArchiving] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [plans, setPlans] = useState<Option[]>([])
+  const [verticals, setVerticals] = useState<Option[]>([])
+  const [recipients, setRecipients] = useState<{ users: number; businesses: number } | null>(null)
+  const [preview, setPreview] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const isFeature = form.type === 'feature'
 
   // Business picker state
   const [businesses, setBusinesses] = useState<BusinessOption[]>([])
@@ -101,6 +131,67 @@ export default function BroadcastsPage() {
 
   useEffect(() => { loadBroadcasts() }, [])
 
+  // Plans + business types for targeting (loaded once when the form opens)
+  useEffect(() => {
+    if (!showForm || plans.length) return
+    fetch('/api/plans?all=true').then((r) => r.json()).then((j) => setPlans((j.data ?? []).map((p: Option) => ({ id: p.id, name: p.name })))).catch(() => {})
+    fetch('/api/admin/vertical-templates').then((r) => r.json()).then((j) => setVerticals((j.data ?? []).map((v: Option) => ({ id: v.id, name: v.name })))).catch(() => {})
+  }, [showForm, plans.length])
+
+  // Live "≈ N recipients" for feature emails (debounced)
+  useEffect(() => {
+    if (!showForm || !isFeature || !form.send_email) { setRecipients(null); return }
+    if (form.target_scope === 'business' && !form.target_business_id) { setRecipients(null); return }
+    const t = setTimeout(() => {
+      fetch('/api/admin/broadcasts/recipient-count', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target_scope: form.target_scope,
+          target_business_id: form.target_business_id,
+          target_plan_ids: form.target_plan_ids,
+          target_vertical_ids: form.target_vertical_ids,
+        }),
+      }).then((r) => r.json()).then((j) => setRecipients(j.data ?? null)).catch(() => setRecipients(null))
+    }, 400)
+    return () => clearTimeout(t)
+  }, [showForm, isFeature, form.send_email, form.target_scope, form.target_business_id, form.target_plan_ids, form.target_vertical_ids])
+
+  function updateStep(i: number, patch: Partial<GuideStep>) {
+    setForm((f) => ({ ...f, guide: f.guide.map((s, k) => (k === i ? { ...s, ...patch } : s)) }))
+  }
+  function moveStep(i: number, dir: -1 | 1) {
+    setForm((f) => {
+      const g = [...f.guide]
+      const j = i + dir
+      if (j < 0 || j >= g.length) return f
+      ;[g[i], g[j]] = [g[j], g[i]]
+      return { ...f, guide: g }
+    })
+  }
+  function toggleId(key: 'target_plan_ids' | 'target_vertical_ids', id: string) {
+    setForm((f) => ({ ...f, [key]: f[key].includes(id) ? f[key].filter((x) => x !== id) : [...f[key], id] }))
+  }
+
+  async function sendTest() {
+    if (!editId) return
+    setTesting(true)
+    setNotice(null)
+    try {
+      const res = await fetch(`/api/admin/broadcasts/${editId}/test-email`, { method: 'POST' })
+      const j = await res.json()
+      setNotice(res.ok ? `Test email sent to ${j.data?.to}` : (j?.error?.message ?? 'Test email failed'))
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const previewBroadcast = {
+    id: 'preview', title: form.title || 'Feature title', body: form.body,
+    guide: form.guide.length ? form.guide.map((s) => ({ ...s, title: s.title || 'Step title' })) : null,
+    cta_label: form.cta_label || null, cta_url: form.cta_url || null,
+  } as SystemBroadcast
+
   function openCreate() {
     setEditId(null)
     setForm(DEFAULT_FORM)
@@ -118,7 +209,15 @@ export default function BroadcastsPage() {
       target_scope: b.target_scope,
       target_business_id: b.target_business_id,
       expires_at: b.expires_at ? b.expires_at.slice(0, 16) : '',
+      target_plan_ids: b.target_plan_ids ?? [],
+      target_vertical_ids: b.target_vertical_ids ?? [],
+      guide: b.guide ?? [],
+      cta_label: b.cta_label ?? '',
+      cta_url: b.cta_url ?? '',
+      show_popup: b.show_popup ?? false,
+      send_email: b.send_email ?? false,
     })
+    setNotice(null)
     setBizSearch('')
     setError(null)
     setShowForm(true)
@@ -134,11 +233,23 @@ export default function BroadcastsPage() {
       setError('Please select a business.')
       return
     }
+    if (isFeature && form.guide.some((s) => !s.title.trim())) {
+      setError('Every guide step needs a title.')
+      return
+    }
+    if (isFeature && form.cta_url && !form.cta_url.startsWith('/')) {
+      setError('The "Try it now" link must be an in-app path starting with /, e.g. /repairs')
+      return
+    }
     setSaving(true)
     setError(null)
     try {
+      const { guide, cta_label, cta_url, show_popup, send_email, ...base } = form
       const payload = {
-        ...form,
+        ...base,
+        ...(isFeature ? { guide: guide.map((s) => ({ ...s, title: s.title.trim(), body: s.body.trim(), image_url: s.image_url || null })), cta_label: cta_label.trim() || null, cta_url: cta_url.trim() || null, show_popup, send_email } : {}),
+        target_plan_ids: form.target_scope === 'all' && form.target_plan_ids.length ? form.target_plan_ids : null,
+        target_vertical_ids: form.target_scope === 'all' && form.target_vertical_ids.length ? form.target_vertical_ids : null,
         target_business_id: form.target_scope === 'all' ? null : form.target_business_id,
         expires_at: form.expires_at ? new Date(form.expires_at).toISOString() : null,
         status: publishNow ? 'active' : 'draft',
@@ -201,7 +312,7 @@ export default function BroadcastsPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-gray-900">System Broadcasts</h1>
-          <p className="text-sm text-gray-500">Create and publish platform-wide announcements to all businesses</p>
+          <p className="text-sm text-gray-500">Announcements, downtime notices and new-feature guides (pop-up + email) for businesses</p>
         </div>
         <button
           onClick={openCreate}
@@ -369,6 +480,34 @@ export default function BroadcastsPage() {
                   )}
                 </div>
               )}
+              {/* Plan / business-type filters — only for "All Businesses" */}
+              {form.target_scope === 'all' && (plans.length > 0 || verticals.length > 0) && (
+                <div className="mt-3 space-y-2 rounded-lg border border-gray-100 bg-gray-50 p-3">
+                  <p className="text-xs text-gray-600">Narrow it down (optional) — leave all unselected to include everyone.</p>
+                  {plans.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="w-24 text-xs font-semibold text-gray-700">Plans</span>
+                      {plans.map((p) => (
+                        <button key={p.id} type="button" onClick={() => toggleId('target_plan_ids', p.id)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all ${form.target_plan_ids.includes(p.id) ? 'border-brand-teal bg-brand-teal text-white' : 'border-gray-300 bg-white text-gray-800 hover:border-gray-400'}`}>
+                          {p.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {verticals.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="w-24 text-xs font-semibold text-gray-700">Business types</span>
+                      {verticals.map((v) => (
+                        <button key={v.id} type="button" onClick={() => toggleId('target_vertical_ids', v.id)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all ${form.target_vertical_ids.includes(v.id) ? 'border-brand-teal bg-brand-teal text-white' : 'border-gray-300 bg-white text-gray-800 hover:border-gray-400'}`}>
+                          {v.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Title */}
@@ -396,6 +535,93 @@ export default function BroadcastsPage() {
                 className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-brand-teal focus:outline-none resize-none"
               />
             </div>
+
+            {/* ── Feature announcement extras ── */}
+            {isFeature && (
+              <div className="space-y-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4">
+                <div>
+                  <div className="mb-2 flex items-center justify-between">
+                    <label className="text-xs font-semibold uppercase tracking-wide text-gray-700">Guide steps <span className="font-normal normal-case text-gray-500">(shown as slides in the pop-up)</span></label>
+                    <button type="button" disabled={form.guide.length >= 8}
+                      onClick={() => setForm((f) => ({ ...f, guide: [...f.guide, { ...EMPTY_STEP }] }))}
+                      className="flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-xs font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-40">
+                      <Plus className="h-3.5 w-3.5" /> Add step
+                    </button>
+                  </div>
+                  {form.guide.length === 0 && (
+                    <p className="rounded-lg border border-dashed border-gray-300 bg-white px-3 py-4 text-center text-xs text-gray-600">
+                      Add at least one step for the pop-up guide — e.g. &quot;Open a job&quot;, &quot;Fill in the checks&quot;, &quot;Send to the customer&quot;.
+                    </p>
+                  )}
+                  <div className="space-y-3">
+                    {form.guide.map((step, i) => (
+                      <div key={i} className="rounded-lg border border-gray-200 bg-white p-3">
+                        <div className="mb-2 flex items-center gap-2">
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-teal text-xs font-bold text-white">{i + 1}</span>
+                          <input value={step.title} maxLength={120} placeholder="Step title"
+                            onChange={(e) => updateStep(i, { title: e.target.value })}
+                            className="flex-1 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-900 focus:border-brand-teal focus:outline-none" />
+                          <button type="button" onClick={() => moveStep(i, -1)} disabled={i === 0} className="rounded p-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" aria-label="Move up"><ArrowUp className="h-4 w-4" /></button>
+                          <button type="button" onClick={() => moveStep(i, 1)} disabled={i === form.guide.length - 1} className="rounded p-1 text-gray-500 hover:text-gray-900 disabled:opacity-30" aria-label="Move down"><ArrowDown className="h-4 w-4" /></button>
+                          <button type="button" onClick={() => setForm((f) => ({ ...f, guide: f.guide.filter((_, k) => k !== i) }))} className="rounded p-1 text-gray-500 hover:text-red-600" aria-label="Remove step"><Trash2 className="h-4 w-4" /></button>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-[1fr_200px]">
+                          <textarea rows={3} value={step.body} maxLength={600} placeholder="What the user should do / why it helps"
+                            onChange={(e) => updateStep(i, { body: e.target.value })}
+                            className="w-full resize-none rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-900 focus:border-brand-teal focus:outline-none" />
+                          <ImageUpload label="Screenshot / GIF" value={step.image_url ?? ''} uploadUrl="/api/admin/upload/image"
+                            onChange={(url) => updateStep(i, { image_url: url || null })} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-700">Button text</label>
+                    <input value={form.cta_label} maxLength={40} placeholder="Try it now"
+                      onChange={(e) => setForm((f) => ({ ...f, cta_label: e.target.value }))}
+                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:border-brand-teal focus:outline-none" />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-700">Button opens (in-app path)</label>
+                    <input value={form.cta_url} placeholder="/repairs"
+                      onChange={(e) => setForm((f) => ({ ...f, cta_url: e.target.value }))}
+                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm focus:border-brand-teal focus:outline-none" />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-gray-800">
+                    <input type="checkbox" checked={form.show_popup} onChange={(e) => setForm((f) => ({ ...f, show_popup: e.target.checked }))} className="h-4 w-4 accent-teal-600" />
+                    Show pop-up guide (once per user)
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-gray-800">
+                    <input type="checkbox" checked={form.send_email} onChange={(e) => setForm((f) => ({ ...f, send_email: e.target.checked }))} className="h-4 w-4 accent-teal-600" />
+                    Email all users (owners + staff)
+                  </label>
+                </div>
+                <p className="text-xs text-gray-600">
+                  It also appears under the megaphone and on the What&apos;s new page.
+                  {form.send_email && recipients && <> Email goes out on publish to <strong>≈ {recipients.users} users</strong> in {recipients.businesses} businesses (opted-out users skipped).</>}
+                  {editId && form.send_email && broadcasts.find((b) => b.id === editId)?.status === 'active' && <> Already published — saving changes won&apos;t email anyone again.</>}
+                </p>
+
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => setPreview(true)}
+                    className="flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700">
+                    <Eye className="h-3.5 w-3.5" /> Preview pop-up
+                  </button>
+                  <button type="button" onClick={sendTest} disabled={!editId || testing}
+                    title={editId ? 'Send the email to yourself' : 'Save as draft first'}
+                    className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-40">
+                    <Mail className="h-3.5 w-3.5" /> {testing ? 'Sending…' : editId ? 'Send test email to me' : 'Save draft to send a test'}
+                  </button>
+                  {notice && <span className="self-center text-xs font-medium text-gray-700">{notice}</span>}
+                </div>
+              </div>
+            )}
 
             {/* Expiry */}
             <div>
@@ -434,6 +660,8 @@ export default function BroadcastsPage() {
           </div>
         </div>
       )}
+
+      {preview && <FeatureGuidePreview broadcast={previewBroadcast} onClose={() => setPreview(false)} />}
 
       {loading ? (
         <div className="space-y-3">
@@ -506,8 +734,13 @@ function BroadcastRow({ b, onEdit, onPublish, onArchive, publishing, archiving }
   publishing?: string | null
   archiving?: string | null
 }) {
-  const m = TYPE_META[b.type]
+  const m = TYPE_META[b.type] ?? TYPE_META.info
   const Icon = m.icon
+  const [stats, setStats] = useState<Stats | null>(null)
+  useEffect(() => {
+    if (b.type !== 'feature' || b.status === 'draft') return
+    fetch(`/api/admin/broadcasts/${b.id}/stats`).then((r) => r.json()).then((j) => setStats(j.data ?? null)).catch(() => {})
+  }, [b.id, b.type, b.status])
 
   return (
     <div className="flex items-start gap-3 px-4 py-3">
@@ -527,12 +760,32 @@ function BroadcastRow({ b, onEdit, onPublish, onArchive, publishing, archiving }
             ? <span className="flex items-center gap-0.5 text-[10px] text-gray-400"><Globe className="h-2.5 w-2.5" /> All businesses</span>
             : <span className="flex items-center gap-0.5 text-[10px] text-gray-400"><Building2 className="h-2.5 w-2.5" /> Targeted</span>
           }
+          {b.target_scope === 'all' && (b.target_plan_ids?.length || b.target_vertical_ids?.length)
+            ? <span className="text-[10px] text-gray-500">· filtered by plan / type</span> : null}
+          {b.type === 'feature' && (
+            <span className="text-[10px] text-gray-500">
+              {[b.show_popup && 'pop-up', b.send_email && 'email', `${b.guide?.length ?? 0} steps`].filter(Boolean).join(' · ')}
+            </span>
+          )}
         </div>
         <p className="mt-0.5 text-xs text-gray-500 line-clamp-2">{b.body}</p>
         <div className="mt-1 flex items-center gap-3 text-[10px] text-gray-400">
           <span>Created {new Date(b.created_at).toLocaleDateString()}</span>
           {b.expires_at && <span>Expires {new Date(b.expires_at).toLocaleDateString()}</span>}
         </div>
+        {stats && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs font-medium text-gray-700">
+            <span className="flex items-center gap-1"><Users className="h-3 w-3 text-teal-600" /> {stats.seen} seen</span>
+            <span className="flex items-center gap-1"><MousePointerClick className="h-3 w-3 text-violet-600" /> {stats.clicked} tried it</span>
+            {(b.send_email || stats.emails.sent + stats.emails.pending + stats.emails.failed > 0) && (
+              <span className="flex items-center gap-1">
+                <Mail className="h-3 w-3 text-blue-600" /> {stats.emails.sent} emailed
+                {stats.emails.pending > 0 && <span className="text-amber-700">· {stats.emails.pending} sending</span>}
+                {stats.emails.failed > 0 && <span className="text-red-600">· {stats.emails.failed} failed</span>}
+              </span>
+            )}
+          </div>
+        )}
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         {b.status !== 'archived' && (

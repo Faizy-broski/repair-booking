@@ -9,11 +9,18 @@ function isRelevant(b: SystemBroadcast, businessId: string): boolean {
   return b.target_scope === 'all' || b.target_business_id === businessId
 }
 
+const publishedTime = (b: SystemBroadcast) => new Date(b.published_at ?? b.created_at).getTime()
+
 function derive(broadcasts: SystemBroadcast[], readIds: Set<string>) {
   const unreadList = broadcasts.filter((b) => !readIds.has(b.id))
   const bannerBroadcast =
     unreadList.find((b) => b.type === 'downtime' || b.type === 'maintenance') ?? null
-  return { unreadList, unreadCount: unreadList.length, bannerBroadcast }
+  // Oldest unread feature guide first, so several announcements show one after another
+  const popupBroadcast =
+    unreadList
+      .filter((b) => b.type === 'feature' && b.show_popup && (b.guide?.length ?? 0) > 0)
+      .sort((a, b) => publishedTime(a) - publishedTime(b))[0] ?? null
+  return { unreadList, unreadCount: unreadList.length, bannerBroadcast, popupBroadcast }
 }
 
 // ── store ─────────────────────────────────────────────────────────────────────
@@ -27,6 +34,12 @@ interface BroadcastsState {
   unreadList: SystemBroadcast[]
   unreadCount: number
   bannerBroadcast: SystemBroadcast | null
+  /** Next feature guide to auto-show (unread, show_popup) */
+  popupBroadcast: SystemBroadcast | null
+  /** Guide opened by hand (megaphone / What's new) — shown even if already read */
+  openGuideId: string | null
+  openGuide: (id: string) => void
+  closeGuide: () => void
 
   setLoaded: (broadcasts: SystemBroadcast[], readIds: string[]) => void
   addBroadcast: (b: SystemBroadcast, businessId: string) => void
@@ -42,11 +55,16 @@ export const useBroadcastsStore = create<BroadcastsState>((set, get) => ({
   unreadList: [],
   unreadCount: 0,
   bannerBroadcast: null,
+  popupBroadcast: null,
+  openGuideId: null,
+
+  openGuide: (id) => set({ openGuideId: id }),
+  closeGuide: () => set({ openGuideId: null }),
 
   setLoaded: (broadcasts, readIds) => {
     const ids = new Set(readIds)
-    const { unreadList, unreadCount, bannerBroadcast } = derive(broadcasts, ids)
-    set({ broadcasts, readIds: ids, isLoaded: true, unreadList, unreadCount, bannerBroadcast })
+    const d = derive(broadcasts, ids)
+    set({ broadcasts, readIds: ids, isLoaded: true, ...d })
   },
 
   addBroadcast: (b, businessId) => {
@@ -54,8 +72,8 @@ export const useBroadcastsStore = create<BroadcastsState>((set, get) => ({
     const { broadcasts, readIds } = get()
     if (broadcasts.some((x) => x.id === b.id)) return
     const next = [b, ...broadcasts]
-    const { unreadList, unreadCount, bannerBroadcast } = derive(next, readIds)
-    set({ broadcasts: next, unreadList, unreadCount, bannerBroadcast })
+    const d = derive(next, readIds)
+    set({ broadcasts: next, ...d })
   },
 
   syncBroadcast: (b, businessId) => {
@@ -70,16 +88,16 @@ export const useBroadcastsStore = create<BroadcastsState>((set, get) => ({
         : [b, ...broadcasts]
     }
 
-    const { unreadList, unreadCount, bannerBroadcast } = derive(next, readIds)
-    set({ broadcasts: next, unreadList, unreadCount, bannerBroadcast })
+    const d = derive(next, readIds)
+    set({ broadcasts: next, ...d })
   },
 
   markRead: (id) => {
     const { broadcasts, readIds } = get()
     const next = new Set(readIds)
     next.add(id)
-    const { unreadList, unreadCount, bannerBroadcast } = derive(broadcasts, next)
-    set({ readIds: next, unreadList, unreadCount, bannerBroadcast })
+    const d = derive(broadcasts, next)
+    set({ readIds: next, ...d })
   },
 
   reset: () =>
@@ -90,5 +108,7 @@ export const useBroadcastsStore = create<BroadcastsState>((set, get) => ({
       unreadList: [],
       unreadCount: 0,
       bannerBroadcast: null,
+      popupBroadcast: null,
+      openGuideId: null,
     }),
 }))
